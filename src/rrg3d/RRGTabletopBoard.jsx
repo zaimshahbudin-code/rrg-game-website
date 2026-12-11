@@ -1184,10 +1184,11 @@ const RRGTabletopBoard = forwardRef(function RRGTabletopBoard(
           b.mesh.rotation.y = ds >= 0 ? -0.04 : Math.PI - 0.04;
           b.mesh.rotation.z = Math.sin(t * 1.3 + 1.2) * 0.045;
           b.smoke?.forEach((puff) => {
-            const p = (t * 0.52 + puff.userData.phase) % 1;
-            puff.position.set(-0.68 - p * 1.15, 1.52 + p * 1.05, Math.sin(t * 2 + puff.userData.phase * 6) * 0.12);
-            puff.scale.setScalar(0.6 + p * 1.45);
-            puff.material.opacity = Math.sin(p * Math.PI) * 0.38;
+            const p = (t * 0.48 + puff.userData.phase) % 1;
+            puff.position.set(-0.64 - p * 1.15, 1.66 + p * 1.05, Math.sin(t * 2 + puff.userData.phase * 6) * 0.12);
+            const s = 0.24 + p * 0.56;
+            puff.scale.set(s, s * 0.88, 1);
+            puff.material.opacity = Math.sin(p * Math.PI) * 0.44;
           });
         } else {
           // Rescue rafts bob & drift gently on anchor along the resin waves

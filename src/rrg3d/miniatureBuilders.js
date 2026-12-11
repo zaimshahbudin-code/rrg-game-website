@@ -804,7 +804,7 @@ function createSculptedHullGeo({
     }
   }
 
-  // 2. Smoothly cambered top deck cap (separate vertices so crisp gunwale crease catches highlights!)
+  // 2. Subtle recessed interior hull sub-deck (so fitted teak deckGeo sits cleanly inside raised gunwale rims!)
   const deckBase = verts.length / 3;
   for (let i = 0; i <= lenSegs; i++) {
     const s = i / lenSegs;
@@ -813,7 +813,7 @@ function createSculptedHullGeo({
     const dy = getDeckY(s);
     verts.push(x, dy, -hw);
     uvs.push(s, 0);
-    verts.push(x, dy + 0.024 * (1 - s * 0.6), 0);
+    verts.push(x, dy - 0.015, 0);
     uvs.push(s, 0.5);
     verts.push(x, dy, hw);
     uvs.push(s, 1);
@@ -825,7 +825,7 @@ function createSculptedHullGeo({
     const l1 = l0 + 3;
     const m1 = l0 + 4;
     const r1 = l0 + 5;
-    // Outward +Y upward deck faces
+    // Outward +Y upward sub-deck faces
     indices.push(l0, m0, l1, l1, m0, m1);
     indices.push(m0, r0, m1, m1, r0, r1);
   }
@@ -855,6 +855,40 @@ function createSculptedHullGeo({
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
+  // 4. Exact-fitting contoured curved teak ship deck inlay matching bow & stern curvature (zero flat triangle bleed!)
+  const dVerts = [];
+  const dUvs = [];
+  const dIdx = [];
+  const deckAcross = 6;
+  const deckInset = 0.036;
+  for (let i = 0; i <= lenSegs; i++) {
+    const s = 0.015 + (i / lenSegs) * 0.955;
+    const x = -halfL + s * length;
+    const hw = Math.max(0.004, getHalfWidth(s) - deckInset);
+    const dy = getDeckY(s);
+    for (let j = 0; j <= deckAcross; j++) {
+      const u = (j / deckAcross) * 2 - 1;
+      const camber = (1 - u * u) * 0.022 * (1 - s * 0.45);
+      dVerts.push(x, dy + 0.008 + camber, u * hw);
+      dUvs.push(s * 2.6, (u * 0.5 + 0.5) * 1.4);
+    }
+  }
+  const dRow = deckAcross + 1;
+  for (let i = 0; i < lenSegs; i++) {
+    for (let j = 0; j < deckAcross; j++) {
+      const a = i * dRow + j;
+      const b = (i + 1) * dRow + j;
+      const c = (i + 1) * dRow + (j + 1);
+      const d = i * dRow + (j + 1);
+      dIdx.push(a, d, b, b, d, c);
+    }
+  }
+  const deckGeo = new THREE.BufferGeometry();
+  deckGeo.setAttribute('position', new THREE.Float32BufferAttribute(dVerts, 3));
+  deckGeo.setAttribute('uv', new THREE.Float32BufferAttribute(dUvs, 2));
+  deckGeo.setIndex(dIdx);
+  deckGeo.computeVertexNormals();
+
   // Also return curve helper so side stripes & railings hug the exact sculpted hull curvature!
   const getGunwalePoints = (side = 1, yOffset = 0, zPad = 0.008, steps = 20, sStart = 0.02, sEnd = 0.98) => {
     const pts = [];
@@ -865,7 +899,105 @@ function createSculptedHullGeo({
     return pts;
   };
 
-  return { geo, getGunwalePoints, getDeckY, getHalfWidth };
+  return { geo, deckGeo, getGunwalePoints, getDeckY, getHalfWidth };
+}
+
+// Aerodynamic sculpted ship cabin / wheelhouse with raked windshield, tumbled-home walls & cambered domed roof!
+function createSweptCabinGeo({
+  botLen = 1.1,
+  topLen = 0.94,
+  botWidth = 0.68,
+  topWidth = 0.58,
+  height = 0.42,
+  topShiftX = -0.08,
+  roofCamber = 0.045,
+  cornerR = 0.12,
+  cornerSegs = 5,
+} = {}) {
+  const verts = [];
+  const uvs = [];
+  const indices = [];
+
+  const ringPoints = (halfL, halfW, r, shiftX) => {
+    const cr = Math.min(r, halfL * 0.85, halfW * 0.85);
+    const ix = halfL - cr;
+    const iz = halfW - cr;
+    const corners = [
+      { cx: ix, cz: -iz, a0: 0, a1: Math.PI * 0.5 },
+      { cx: -ix, cz: -iz, a0: Math.PI * 0.5, a1: Math.PI },
+      { cx: -ix, cz: iz, a0: Math.PI, a1: Math.PI * 1.5 },
+      { cx: ix, cz: iz, a0: Math.PI * 1.5, a1: Math.PI * 2 },
+    ];
+    const pts = [];
+    corners.forEach(({ cx, cz, a0, a1 }) => {
+      for (let s = 0; s <= cornerSegs; s++) {
+        const a = a0 + (s / cornerSegs) * (a1 - a0);
+        pts.push([shiftX + cx + Math.cos(a) * cr, cz - Math.sin(a) * cr]);
+      }
+    });
+    return pts;
+  };
+
+  // 7 vertical profile rings from base -> curved walls -> chamfered roof shoulder -> cambered roof cap
+  const stations = [
+    { t: 0.0, y: 0.0, scale: 1.0 },
+    { t: 0.14, y: height * 0.14, scale: 1.015 },
+    { t: 0.55, y: height * 0.55, scale: 1.0 },
+    { t: 0.88, y: height * 0.88, scale: 0.99 },
+    { t: 0.96, y: height * 0.96, scale: 0.955 },
+    { t: 1.0, y: height, scale: 0.89 },
+    { t: 1.0, y: height + roofCamber * 0.65, scale: 0.54 },
+  ];
+
+  const ringLen = (cornerSegs + 1) * 4;
+  stations.forEach(({ t, y, scale }) => {
+    const hL = THREE.MathUtils.lerp(botLen * 0.5, topLen * 0.5, t) * scale;
+    const hW = THREE.MathUtils.lerp(botWidth * 0.5, topWidth * 0.5, t) * scale;
+    const sx = THREE.MathUtils.lerp(0, topShiftX, t);
+    const pts = ringPoints(hL, hW, cornerR * scale, sx);
+    pts.forEach(([px, pz], j) => {
+      verts.push(px, y, pz);
+      uvs.push(j / ringLen, t);
+    });
+  });
+
+  // Outward-facing smooth walls & rounded roof shoulder
+  for (let i = 0; i < stations.length - 1; i++) {
+    for (let j = 0; j < ringLen; j++) {
+      const jNext = (j + 1) % ringLen;
+      const a = i * ringLen + j;
+      const b = i * ringLen + jNext;
+      const c = (i + 1) * ringLen + jNext;
+      const d = (i + 1) * ringLen + j;
+      indices.push(a, b, c, a, c, d);
+    }
+  }
+
+  // Smoothly domed roof crown center (outward +Y)
+  const apexIdx = verts.length / 3;
+  verts.push(topShiftX, height + roofCamber, 0);
+  uvs.push(0.5, 1);
+  const topRingStart = (stations.length - 1) * ringLen;
+  for (let j = 0; j < ringLen; j++) {
+    const jNext = (j + 1) % ringLen;
+    indices.push(topRingStart + j, topRingStart + jNext, apexIdx);
+  }
+
+  // Watertight bottom cap (outward -Y)
+  const botApexIdx = verts.length / 3;
+  verts.push(0, 0, 0);
+  uvs.push(0.5, 0);
+  for (let j = 0; j < ringLen; j++) {
+    const jNext = (j + 1) % ringLen;
+    indices.push(botApexIdx, jNext, j);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
 }
 
 // Smooth sleek double-ended touring kayak hull (bow faces +Z, stern at -Z)
@@ -1047,18 +1179,18 @@ export function buildResinOceanAndLagoon() {
   const resinMat = new THREE.MeshPhysicalMaterial({
     color: '#0a8992',
     transparent: true,
-    opacity: 0.52,
-    roughness: 0.08,
+    opacity: 0.54,
+    roughness: 0.14,
     metalness: 0.02,
-    ior: 1.48,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
+    ior: 1.44,
+    clearcoat: 0.82,
+    clearcoatRoughness: 0.12,
     normalMap: waterNormal,
-    normalScale: new THREE.Vector2(0.55, 0.55),
+    normalScale: new THREE.Vector2(0.18, 0.18),
     clearcoatNormalMap: waterNormal,
-    clearcoatNormalScale: new THREE.Vector2(0.45, 0.45),
-    reflectivity: 0.95,
-    envMapIntensity: 1.25,
+    clearcoatNormalScale: new THREE.Vector2(0.10, 0.10),
+    reflectivity: 0.92,
+    envMapIntensity: 1.08,
     depthWrite: false,
   });
   const oceanMesh = new THREE.Mesh(oceanGeo, resinMat);
@@ -2896,7 +3028,7 @@ export function buildLagoonBridgeAndBoats() {
     animated.buoys.push(buoy);
   });
 
-  // 2. Smooth Sculpted White Cruiser Boat moored gracefully beside the resort jetty!
+  // 2. Smooth Aerodynamic White Cruiser Boat moored gracefully beside the resort jetty!
   const lBoat = new THREE.Group();
   lBoat.position.copy(toWorld(7.05, 9.65, 0.12));
   lBoat.rotation.y = -0.28;
@@ -2907,39 +3039,46 @@ export function buildLagoonBridgeAndBoats() {
   const chromeMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.18, metalness: 0.88 });
 
   const lHullData = createSculptedHullGeo({
-    length: 1.82,
-    halfBeam: 0.34,
+    length: 1.84,
+    halfBeam: 0.35,
     depth: 0.24,
-    bowRise: 0.09,
+    bowRise: 0.095,
     sternTaper: 0.84,
     bowPower: 1.55,
-    lenSegs: 24,
-    crossSegs: 14,
+    lenSegs: 32,
+    crossSegs: 16,
   });
-  const lHull = new THREE.Mesh(lHullData.geo, whiteGloss);
-  lBoat.add(lHull);
+  lBoat.add(new THREE.Mesh(lHullData.geo, whiteGloss));
+  // Contoured curved teak deck hugging the exact hull profile seamlessly from stern to bow!
+  lBoat.add(new THREE.Mesh(lHullData.deckGeo, teakMat));
 
   [-1, 1].forEach((side) => {
-    const curve = new THREE.CatmullRomCurve3(lHullData.getGunwalePoints(side, -0.055, 0.008, 16, 0.02, 0.96));
-    lBoat.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 20, 0.022, 8, false), navyTrim));
+    const curve = new THREE.CatmullRomCurve3(lHullData.getGunwalePoints(side, -0.055, 0.008, 18, 0.02, 0.96));
+    lBoat.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 22, 0.020, 8, false), navyTrim));
+    const railCap = new THREE.CatmullRomCurve3(lHullData.getGunwalePoints(side, 0.012, 0.002, 18, 0.01, 0.98));
+    lBoat.add(new THREE.Mesh(new THREE.TubeGeometry(railCap, 22, 0.014, 8, false), whiteGloss));
   });
 
-  const lTeak = new THREE.Mesh(new RoundedBoxGeometry(0.62, 0.03, 0.44, 2, 0.01), teakMat);
-  lTeak.position.set(-0.56, 0.25, 0);
-  lBoat.add(lTeak);
+  // Aerodynamic swept-back cruiser cabin + curved tinted wrap-around windshield + cambered navy hardtop!
+  const lCabin = new THREE.Mesh(
+    createSweptCabinGeo({ botLen: 0.84, topLen: 0.62, botWidth: 0.46, topWidth: 0.38, height: 0.25, topShiftX: -0.09, roofCamber: 0.028, cornerR: 0.11 }),
+    whiteGloss
+  );
+  lCabin.position.set(-0.04, 0.24, 0);
+  const lWindshield = new THREE.Mesh(
+    createSweptCabinGeo({ botLen: 0.66, topLen: 0.56, botWidth: 0.475, topWidth: 0.415, height: 0.11, topShiftX: -0.04, roofCamber: 0.01, cornerR: 0.09 }),
+    glassTint
+  );
+  lWindshield.position.set(0.01, 0.33, 0);
+  const lRoof = new THREE.Mesh(
+    createSweptCabinGeo({ botLen: 0.62, topLen: 0.56, botWidth: 0.42, topWidth: 0.38, height: 0.036, topShiftX: -0.01, roofCamber: 0.022, cornerR: 0.09 }),
+    navyTrim
+  );
+  lRoof.position.set(-0.14, 0.485, 0);
+  lBoat.add(lCabin, lWindshield, lRoof);
 
-  const lCabin = new THREE.Mesh(new RoundedBoxGeometry(0.76, 0.24, 0.44, 3, 0.06), whiteGloss);
-  lCabin.position.set(-0.04, 0.34, 0);
-  lBoat.add(lCabin);
-  const lWindshield = new THREE.Mesh(new RoundedBoxGeometry(0.58, 0.12, 0.46, 3, 0.04), glassTint);
-  lWindshield.position.set(0.05, 0.37, 0);
-  lBoat.add(lWindshield);
-  const lRoof = new THREE.Mesh(new RoundedBoxGeometry(0.52, 0.045, 0.4, 2, 0.02), navyTrim);
-  lRoof.position.set(-0.1, 0.47, 0);
-  lBoat.add(lRoof);
-  // Cute miniature orange life-ring mounted on the cruiser cabin side
-  const lBuoy = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.018, 8, 16), new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.4 }));
-  lBuoy.position.set(-0.26, 0.34, 0.23);
+  const lBuoy = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.016, 8, 16), new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.4 }));
+  lBuoy.position.set(-0.28, 0.33, 0.225);
   lBoat.add(lBuoy);
 
   const bowRailPts = [
@@ -2949,7 +3088,7 @@ export function buildLagoonBridgeAndBoats() {
     new THREE.Vector3(0.62, 0.37, 0.14),
     new THREE.Vector3(0.28, 0.33, 0.24),
   ];
-  lBoat.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(bowRailPts), 16, 0.012, 6, false), chromeMat));
+  lBoat.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(bowRailPts), 18, 0.011, 6, false), chromeMat));
 
   enableShadows(lBoat);
   group.add(lBoat);
@@ -3930,196 +4069,328 @@ export function buildCoastalShipsAndRafts() {
     depthWrite: false,
   });
 
-  // 1. Sleek Sculpted White Luxury Yacht at NW ocean (-12.5, 11.2)
+  // 1. Ultra-Smooth Aerodynamic White Luxury Superyacht at NW ocean (-12.5, 11.2)
   const yacht = new THREE.Group();
   yacht.position.copy(toWorld(-12.5, 11.2, 0.12));
   yacht.rotation.y = 0.22;
 
+  const brassMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.24, metalness: 0.82 });
+  const cushionMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.56 });
+  const ropeMat = new THREE.MeshStandardMaterial({ color: '#e7d5b5', roughness: 0.9 });
+  const funnelSmokeTex = createGlowPoolTexture(
+    'rgba(244, 248, 254, 0.72)',
+    'rgba(218, 228, 242, 0.28)',
+    'rgba(218, 228, 242, 0)'
+  );
+  const lampHaloTex = createGlowPoolTexture(
+    'rgba(255, 248, 200, 0.92)',
+    'rgba(251, 191, 36, 0.35)',
+    'rgba(251, 191, 36, 0)'
+  );
+
   const yHullData = createSculptedHullGeo({
-    length: 2.85,
-    halfBeam: 0.48,
+    length: 2.95,
+    halfBeam: 0.50,
     depth: 0.36,
-    bowRise: 0.14,
+    bowRise: 0.15,
     sternTaper: 0.84,
     bowPower: 1.55,
-    lenSegs: 32,
-    crossSegs: 18,
+    lenSegs: 40,
+    crossSegs: 22,
   });
-  const yHull = new THREE.Mesh(yHullData.geo, whiteHull);
-  yacht.add(yHull);
+  yacht.add(new THREE.Mesh(yHullData.geo, whiteHull));
+  // Contoured curved teak deck inlay running seamlessly from stern swim platform right to the sleek bow!
+  yacht.add(new THREE.Mesh(yHullData.deckGeo, teakDeckMat));
 
-  // Curved royal-blue waterline & sheerline accent stripes wrapping cleanly along both sculpted hull sides
+  // Sweeping royal-blue sheerline accent, raised white bulwark lip & stainless rub-rail hugging both hull sides
   [-1, 1].forEach((side) => {
-    const lowCurve = new THREE.CatmullRomCurve3(yHullData.getGunwalePoints(side, -0.15, 0.002, 20, 0.02, 0.92));
-    yacht.add(new THREE.Mesh(new THREE.TubeGeometry(lowCurve, 24, 0.026, 8, false), stripeBlue));
-    const rubCurve = new THREE.CatmullRomCurve3(yHullData.getGunwalePoints(side, -0.015, 0.01, 20, 0.02, 0.98));
-    yacht.add(new THREE.Mesh(new THREE.TubeGeometry(rubCurve, 24, 0.016, 8, false), chromeMat));
+    const lowCurve = new THREE.CatmullRomCurve3(yHullData.getGunwalePoints(side, -0.15, 0.002, 24, 0.02, 0.93));
+    yacht.add(new THREE.Mesh(new THREE.TubeGeometry(lowCurve, 28, 0.024, 8, false), stripeBlue));
+    const bulwarkCurve = new THREE.CatmullRomCurve3(yHullData.getGunwalePoints(side, 0.022, -0.006, 24, 0.01, 0.99));
+    yacht.add(new THREE.Mesh(new THREE.TubeGeometry(bulwarkCurve, 28, 0.024, 8, false), whiteHull));
+    const rubCurve = new THREE.CatmullRomCurve3(yHullData.getGunwalePoints(side, -0.012, 0.014, 24, 0.02, 0.98));
+    yacht.add(new THREE.Mesh(new THREE.TubeGeometry(rubCurve, 28, 0.014, 8, false), chromeMat));
+
+    // Sleek recessed tinted hull portholes along midships
+    [-0.55, -0.22, 0.12, 0.44].forEach((px) => {
+      const s = (px + 1.475) / 2.95;
+      const hz = side * (yHullData.getHalfWidth(s) * 0.94);
+      const hy = yHullData.getDeckY(s) - 0.11;
+      const port = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.04, 14), glassDark);
+      port.rotation.x = Math.PI / 2;
+      port.scale.set(1.45, 1, 0.72);
+      port.position.set(px, hy, hz);
+      yacht.add(port);
+    });
   });
 
-  // Warm teak aft swim platform & sunpad foredeck
-  const ySwimDeck = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.045, 0.72, 3, 0.018), teakDeckMat);
-  ySwimDeck.position.set(-1.14, 0.37, 0);
-  yacht.add(ySwimDeck);
-  const yForePad = new THREE.Mesh(new RoundedBoxGeometry(0.52, 0.04, 0.44, 3, 0.018), new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.5 }));
-  yForePad.position.set(0.68, 0.43, 0);
-  yacht.add(yForePad);
+  // Plush foredeck leather sun-lounger pad & aft swim-deck steps
+  const yForePad = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.05, 0.46, 3, 0.022), cushionMat);
+  yForePad.position.set(0.68, 0.425, 0);
+  const yAftLounge = new THREE.Mesh(new RoundedBoxGeometry(0.32, 0.09, 0.56, 3, 0.03), cushionMat);
+  yAftLounge.position.set(-1.12, 0.41, 0);
+  yacht.add(yForePad, yAftLounge);
 
-  // Rounded aerodynamic main salon superstructure with wrap-around panoramic smoked-glass windows
-  const yDeck1 = new THREE.Mesh(new RoundedBoxGeometry(1.54, 0.32, 0.68, 4, 0.08), whiteHull);
-  yDeck1.position.set(-0.22, 0.51, 0);
-  yacht.add(yDeck1);
-  const ySalonGlass = new THREE.Mesh(new RoundedBoxGeometry(1.28, 0.14, 0.71, 4, 0.05), glassDark);
-  ySalonGlass.position.set(-0.14, 0.54, 0);
-  yacht.add(ySalonGlass);
+  // Aerodynamic swept-back Italian Superyacht main salon + curved wrap-around panoramic glass!
+  const yDeck1 = new THREE.Mesh(
+    createSweptCabinGeo({ botLen: 1.66, topLen: 1.24, botWidth: 0.72, topWidth: 0.58, height: 0.34, topShiftX: -0.18, roofCamber: 0.032, cornerR: 0.14 }),
+    whiteHull
+  );
+  yDeck1.position.set(-0.18, 0.36, 0);
+  const ySalonGlass = new THREE.Mesh(
+    createSweptCabinGeo({ botLen: 1.38, topLen: 1.16, botWidth: 0.735, topWidth: 0.635, height: 0.15, topShiftX: -0.09, roofCamber: 0.01, cornerR: 0.12 }),
+    glassDark
+  );
+  ySalonGlass.position.set(-0.14, 0.48, 0);
+  yacht.add(yDeck1, ySalonGlass);
 
-  // Sleek upper flybridge cabin + swept visor canopy + radar arch & satellite dome!
-  const yBridge = new THREE.Mesh(new RoundedBoxGeometry(0.94, 0.24, 0.52, 4, 0.07), whiteHull);
-  yBridge.position.set(-0.28, 0.75, 0);
-  yacht.add(yBridge);
-  const yBridgeGlass = new THREE.Mesh(new RoundedBoxGeometry(0.76, 0.1, 0.545, 3, 0.04), glassDark);
-  yBridgeGlass.position.set(-0.2, 0.77, 0);
-  yacht.add(yBridgeGlass);
-  const yCanopy = new THREE.Mesh(new RoundedBoxGeometry(0.72, 0.05, 0.48, 3, 0.02), whiteHull);
-  yCanopy.position.set(-0.34, 0.92, 0);
-  yacht.add(yCanopy);
+  // Sleek upper flybridge cabin + swept tinted windscreen + wing-profile cantilevered hardtop canopy!
+  const yBridge = new THREE.Mesh(
+    createSweptCabinGeo({ botLen: 1.02, topLen: 0.76, botWidth: 0.54, topWidth: 0.44, height: 0.24, topShiftX: -0.12, roofCamber: 0.028, cornerR: 0.12 }),
+    whiteHull
+  );
+  yBridge.position.set(-0.34, 0.69, 0);
+  const yBridgeGlass = new THREE.Mesh(
+    createSweptCabinGeo({ botLen: 0.84, topLen: 0.72, botWidth: 0.555, topWidth: 0.48, height: 0.105, topShiftX: -0.06, roofCamber: 0.008, cornerR: 0.10 }),
+    glassDark
+  );
+  yBridgeGlass.position.set(-0.31, 0.77, 0);
+  const yCanopy = new THREE.Mesh(
+    createSweptCabinGeo({ botLen: 0.88, topLen: 0.80, botWidth: 0.52, topWidth: 0.46, height: 0.042, topShiftX: -0.03, roofCamber: 0.025, cornerR: 0.11 }),
+    whiteHull
+  );
+  yCanopy.position.set(-0.46, 0.93, 0);
+  yacht.add(yBridge, yBridgeGlass, yCanopy);
 
-  // Swept radar arch + white satcom dome + tiny glowing port/starboard nav LEDs
+  // Sculpted swept radar arch + twin white satcom domes + slim chrome mast antenna!
   const archPts = [
-    new THREE.Vector3(-0.32, 0.84, -0.22),
-    new THREE.Vector3(-0.42, 1.08, -0.14),
-    new THREE.Vector3(-0.46, 1.14, 0),
-    new THREE.Vector3(-0.42, 1.08, 0.14),
-    new THREE.Vector3(-0.32, 0.84, 0.22),
+    new THREE.Vector3(-0.36, 0.86, -0.23),
+    new THREE.Vector3(-0.48, 1.10, -0.15),
+    new THREE.Vector3(-0.54, 1.16, 0),
+    new THREE.Vector3(-0.48, 1.10, 0.15),
+    new THREE.Vector3(-0.36, 0.86, 0.23),
   ];
-  yacht.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(archPts), 16, 0.025, 8, false), whiteHull));
-  const satDome = new THREE.Mesh(new THREE.SphereGeometry(0.085, 14, 10), whiteHull);
-  satDome.scale.set(1, 0.85, 1);
-  satDome.position.set(-0.46, 1.2, 0);
-  yacht.add(satDome);
+  yacht.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(archPts), 20, 0.024, 10, false), whiteHull));
+  [-0.11, 0.11].forEach((dz) => {
+    const satDome = new THREE.Mesh(new THREE.SphereGeometry(0.064, 16, 12), whiteHull);
+    satDome.scale.set(1, 0.85, 1);
+    satDome.position.set(-0.52, 1.21, dz);
+    yacht.add(satDome);
+  });
+  const yMast = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.014, 0.34, 8), chromeMat);
+  yMast.position.set(-0.56, 1.32, 0);
+  yMast.rotation.z = 0.24;
+  yacht.add(yMast);
 
-  // Polished stainless bow pulpit railing
+  // Stainless steel bow pulpit railing with crisp vertical stanchions
   const yRailPts = [
-    new THREE.Vector3(0.45, 0.46, -0.38),
-    new THREE.Vector3(0.95, 0.52, -0.23),
-    new THREE.Vector3(1.36, 0.58, 0),
-    new THREE.Vector3(0.95, 0.52, 0.23),
-    new THREE.Vector3(0.45, 0.46, 0.38),
+    new THREE.Vector3(0.45, 0.49, -0.39),
+    new THREE.Vector3(0.96, 0.54, -0.24),
+    new THREE.Vector3(1.40, 0.60, 0),
+    new THREE.Vector3(0.96, 0.54, 0.24),
+    new THREE.Vector3(0.45, 0.49, 0.39),
   ];
-  yacht.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(yRailPts), 18, 0.014, 6, false), chromeMat));
+  yacht.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(yRailPts), 22, 0.012, 8, false), chromeMat));
+  [
+    [0.52, -0.37], [0.96, -0.24], [0.52, 0.37], [0.96, 0.24],
+  ].forEach(([sx, sz]) => {
+    const st = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.11, 6), chromeMat);
+    st.position.set(sx, 0.46, sz);
+    yacht.add(st);
+  });
 
-  const navGeo = new THREE.SphereGeometry(0.032, 8, 8);
+  const navGeo = new THREE.SphereGeometry(0.032, 10, 8);
   const yPort = new THREE.Mesh(navGeo, navRedMat);
-  yPort.position.set(0.24, 0.66, -0.34);
+  yPort.position.set(0.22, 0.66, -0.35);
   const yStbd = new THREE.Mesh(navGeo, navGreenMat);
-  yStbd.position.set(0.24, 0.66, 0.34);
+  yStbd.position.set(0.22, 0.66, 0.35);
   yacht.add(yPort, yStbd);
 
-  // Soft feathered bubbly V-wake behind yacht stern
   const yachtWake = new THREE.Group();
-  const yWakePlane = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.15), wakeMat);
+  const yWakePlane = new THREE.Mesh(new THREE.PlaneGeometry(2.25, 1.18), wakeMat);
   yWakePlane.rotation.x = -Math.PI / 2;
-  yWakePlane.position.set(-2.35, 0.04, 0);
+  yWakePlane.position.set(-2.40, 0.04, 0);
   yachtWake.add(yWakePlane);
   yacht.add(yachtWake);
   enableShadows(yacht);
   group.add(yacht);
   animatedBoats.push({ mesh: yacht, wake: yachtWake, baseY: 0.12, phase: 0.4, bobAmp: 0.04, kind: 'yacht' });
 
-  // 2. Classic Sculpted Red-and-White Maritime Trawler patrolling North Zon Selamat with funnel smoke!
+  // 2. Handcrafted Classic Red-and-White Maritime Trawler (contoured teak deck, arched wheelhouse, rigged mast & soft smoke!)
   const trawler = new THREE.Group();
   trawler.position.copy(toWorld(7.6, 14.0, 0.12));
   trawler.rotation.y = -0.05;
-  const redHull = new THREE.MeshPhysicalMaterial({ color: '#b91c1c', roughness: 0.28, clearcoat: 0.65, envMapIntensity: 1.1 });
-  const creamTrim = new THREE.MeshPhysicalMaterial({ color: '#f8fafc', roughness: 0.24, clearcoat: 0.55 });
-  const darkIron = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.48, metalness: 0.4 });
+  const redHull = new THREE.MeshPhysicalMaterial({ color: '#b91c1c', roughness: 0.26, clearcoat: 0.65, envMapIntensity: 1.05 });
+  const roofRedMat = new THREE.MeshPhysicalMaterial({ color: '#991b1b', roughness: 0.34, clearcoat: 0.45, envMapIntensity: 0.85 });
+  const creamTrim = new THREE.MeshPhysicalMaterial({ color: '#fbfaf7', roughness: 0.24, clearcoat: 0.52 });
+  const darkIron = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.46, metalness: 0.45 });
   const orangeBuoy = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.4 });
+  const cabinGlowGlass = new THREE.MeshPhysicalMaterial({
+    color: '#1e293b',
+    emissive: '#f59e0b',
+    emissiveIntensity: 0.22,
+    roughness: 0.08,
+    metalness: 0.18,
+    clearcoat: 1.0,
+    envMapIntensity: 1.8,
+  });
 
   const tHullData = createSculptedHullGeo({
-    length: 3.1,
-    halfBeam: 0.5,
+    length: 3.16,
+    halfBeam: 0.52,
     depth: 0.44,
-    bowRise: 0.18,
+    bowRise: 0.19,
     sternTaper: 0.78,
     bowPower: 1.48,
-    lenSegs: 32,
-    crossSegs: 18,
+    lenSegs: 40,
+    crossSegs: 22,
   });
-  const tHull = new THREE.Mesh(tHullData.geo, redHull);
-  trawler.add(tHull);
+  trawler.add(new THREE.Mesh(tHullData.geo, redHull));
+  // Full-length contoured curved teak wood deck fitting 100% seamlessly into bow & stern (ZERO pink triangles!)
+  trawler.add(new THREE.Mesh(tHullData.deckGeo, teakDeckMat));
 
-  // Crisp curved cream gunwale cap rail & dark waterline band hugging the flared trawler hull
+  // Continuous smooth cream gunwale cap rail, stern transom cap rail, dark waterline band & brass hull portholes!
   [-1, 1].forEach((side) => {
-    const capCurve = new THREE.CatmullRomCurve3(tHullData.getGunwalePoints(side, 0.025, 0.004, 22, 0.01, 0.99));
-    trawler.add(new THREE.Mesh(new THREE.TubeGeometry(capCurve, 24, 0.036, 8, false), creamTrim));
-    const wlCurve = new THREE.CatmullRomCurve3(tHullData.getGunwalePoints(side, -0.22, -0.01, 20, 0.02, 0.9));
-    trawler.add(new THREE.Mesh(new THREE.TubeGeometry(wlCurve, 22, 0.026, 8, false), darkIron));
+    const capCurve = new THREE.CatmullRomCurve3(tHullData.getGunwalePoints(side, 0.032, 0.002, 24, 0.008, 0.995));
+    trawler.add(new THREE.Mesh(new THREE.TubeGeometry(capCurve, 28, 0.034, 10, false), creamTrim));
+    const wlCurve = new THREE.CatmullRomCurve3(tHullData.getGunwalePoints(side, -0.22, -0.008, 22, 0.015, 0.91));
+    trawler.add(new THREE.Mesh(new THREE.TubeGeometry(wlCurve, 26, 0.026, 8, false), darkIron));
+
+    // 3 miniature brass-rimmed circular hull portholes along each side
+    [-0.78, -0.32, 0.14].forEach((px) => {
+      const s = (px + 1.58) / 3.16;
+      const hz = side * (tHullData.getHalfWidth(s) * 0.95);
+      const hy = tHullData.getDeckY(s) - 0.115;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.010, 8, 16), brassMat);
+      ring.position.set(px, hy, hz);
+      const pane = new THREE.Mesh(new THREE.CircleGeometry(0.038, 14), cabinGlowGlass);
+      pane.position.set(px, hy, hz + side * 0.003);
+      if (side < 0) pane.rotation.y = Math.PI;
+      trawler.add(ring, pane);
+    });
   });
+  // Clean curved cream transom rail connecting port & starboard sterns seamlessly
+  const sternRailPts = [
+    new THREE.Vector3(-1.55, 0.47, -0.40),
+    new THREE.Vector3(-1.56, 0.48, 0),
+    new THREE.Vector3(-1.55, 0.47, 0.40),
+  ];
+  trawler.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(sternRailPts), 12, 0.032, 10, false), creamTrim));
 
-  // Warm planked timber working deck inlay
-  const tDeck = new THREE.Mesh(new RoundedBoxGeometry(2.15, 0.04, 0.74, 3, 0.015), teakDeckMat);
-  tDeck.position.set(-0.22, 0.46, 0);
-  trawler.add(tDeck);
+  // Graceful classic maritime wheelhouse (tumbled-home walls, slightly forward-raked bridge brow & cambered domed roof!)
+  const tLowerCabin = new THREE.Mesh(
+    createSweptCabinGeo({ botLen: 1.18, topLen: 1.08, botWidth: 0.72, topWidth: 0.65, height: 0.34, topShiftX: 0.02, roofCamber: 0.02, cornerR: 0.11 }),
+    creamTrim
+  );
+  tLowerCabin.position.set(-0.34, 0.45, 0);
+  const tUpperBridge = new THREE.Mesh(
+    createSweptCabinGeo({ botLen: 0.96, topLen: 1.02, botWidth: 0.64, topWidth: 0.62, height: 0.30, topShiftX: 0.04, roofCamber: 0.02, cornerR: 0.10 }),
+    creamTrim
+  );
+  tUpperBridge.position.set(-0.32, 0.78, 0);
+  // Continuous wraparound bridge glass windows + crisp white mullion dividers
+  const tBridgeGlass = new THREE.Mesh(
+    createSweptCabinGeo({ botLen: 0.90, topLen: 0.94, botWidth: 0.655, topWidth: 0.642, height: 0.16, topShiftX: 0.025, roofCamber: 0.006, cornerR: 0.09 }),
+    cabinGlowGlass
+  );
+  tBridgeGlass.position.set(-0.27, 0.85, 0);
+  // Gracefully cambered overhanging crimson maritime wheelhouse roof with cream drip trim
+  const tRoofVisor = new THREE.Mesh(
+    createSweptCabinGeo({ botLen: 1.18, topLen: 1.06, botWidth: 0.76, topWidth: 0.68, height: 0.068, topShiftX: 0.01, roofCamber: 0.048, cornerR: 0.12 }),
+    roofRedMat
+  );
+  tRoofVisor.position.set(-0.29, 1.07, 0);
+  trawler.add(tLowerCabin, tUpperBridge, tBridgeGlass, tRoofVisor);
 
-  // Rounded maritime wheelhouse cabin with wrap-around dark glass & overhanging roof visor
-  const tCabin = new THREE.Mesh(new RoundedBoxGeometry(1.12, 0.64, 0.68, 4, 0.075), creamTrim);
-  tCabin.position.set(-0.34, 0.78, 0);
-  trawler.add(tCabin);
-  const tWin = new THREE.Mesh(new RoundedBoxGeometry(0.92, 0.18, 0.71, 3, 0.04), glassDark);
-  tWin.position.set(-0.26, 0.87, 0);
-  trawler.add(tWin);
-  const tRoof = new THREE.Mesh(new RoundedBoxGeometry(1.22, 0.07, 0.76, 3, 0.03), redHull);
-  tRoof.position.set(-0.34, 1.12, 0);
-  trawler.add(tRoof);
+  // Subtle brass bridge radar T-bar & maritime horn perched atop the arched roof
+  const radarStem = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.12, 8), darkIron);
+  radarStem.position.set(-0.08, 1.22, 0);
+  const radarBar = new THREE.Mesh(new RoundedBoxGeometry(0.045, 0.028, 0.24, 2, 0.01), creamTrim);
+  radarBar.position.set(-0.08, 1.29, 0);
+  const tPortNav = new THREE.Mesh(navGeo, navRedMat);
+  tPortNav.position.set(0.14, 1.11, -0.35);
+  const tStbdNav = new THREE.Mesh(navGeo, navGreenMat);
+  tStbdNav.position.set(0.14, 1.11, 0.35);
+  trawler.add(radarStem, radarBar, tPortNav, tStbdNav);
 
-  // Cute miniature orange life-ring buoy mounted on both sides of the wheelhouse
-  const buoyGeo = new THREE.TorusGeometry(0.085, 0.028, 10, 18);
-  [-0.355, 0.355].forEach((bz) => {
+  // Cute miniature orange life-ring buoys mounted neatly on both lower cabin flanks
+  const buoyGeo = new THREE.TorusGeometry(0.082, 0.025, 10, 18);
+  [-0.36, 0.36].forEach((bz) => {
     const buoy = new THREE.Mesh(buoyGeo, orangeBuoy);
-    buoy.position.set(-0.56, 0.68, bz);
+    buoy.position.set(-0.54, 0.65, bz);
     trawler.add(buoy);
   });
 
-  // Smooth tapered red & black maritime funnel smokestack
-  const tFunnel = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.145, 0.52, 16), redHull);
-  tFunnel.position.set(-0.68, 1.32, 0);
-  trawler.add(tFunnel);
-  const tFunnelCap = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.118, 0.11, 16), darkIron);
-  tFunnelCap.position.set(-0.68, 1.56, 0);
-  trawler.add(tFunnelCap);
+  // Charming wooden aft cargo hatch & coiled foredeck mooring hawser rope!
+  const cargoHatch = new THREE.Mesh(new RoundedBoxGeometry(0.38, 0.12, 0.44, 3, 0.025), teakDeckMat);
+  cargoHatch.position.set(-1.18, 0.50, 0);
+  const hatchTrim = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.035, 0.48, 2, 0.012), creamTrim);
+  hatchTrim.position.set(-1.18, 0.56, 0);
+  const bowCoil = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.024, 8, 16), ropeMat);
+  bowCoil.rotation.x = Math.PI / 2;
+  bowCoil.position.set(0.94, 0.54, 0.08);
+  trawler.add(cargoHatch, hatchTrim, bowCoil);
 
-  // Forward rigged wooden mast + angled derrick boom + warm glowing masthead lamp!
-  const tMast = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.048, 1.42, 12), teakDeckMat);
-  tMast.position.set(0.56, 1.12, 0);
-  trawler.add(tMast);
-  const tBoom = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.028, 0.92, 10), teakDeckMat);
-  tBoom.position.set(0.84, 1.16, 0);
+  // Smooth tapered red-black-gold maritime funnel smokestack + brass steam whistle pipe!
+  const tFunnel = new THREE.Mesh(new THREE.CylinderGeometry(0.108, 0.148, 0.54, 20), redHull);
+  tFunnel.position.set(-0.64, 1.32, 0);
+  const tFunnelGold = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.126, 0.08, 20), brassMat);
+  tFunnelGold.position.set(-0.64, 1.44, 0);
+  const tFunnelCap = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.116, 0.12, 20), darkIron);
+  tFunnelCap.position.set(-0.64, 1.59, 0);
+  const whistlePipe = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.42, 8), brassMat);
+  whistlePipe.position.set(-0.50, 1.38, 0);
+  trawler.add(tFunnel, tFunnelGold, tFunnelCap, whistlePipe);
+
+  // Rigged varnished wooden forward mast + derrick boom + taut dark stay wires + glowing masthead lantern!
+  const tMast = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.048, 1.42, 14), teakDeckMat);
+  tMast.position.set(0.56, 1.16, 0);
+  const tMastCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.082, 0.08, 12), creamTrim);
+  tMastCollar.position.set(0.56, 0.50, 0);
+  const tBoom = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.026, 0.92, 10), teakDeckMat);
+  tBoom.position.set(0.84, 1.18, 0);
   tBoom.rotation.z = -0.78;
-  trawler.add(tBoom);
-  const tCross = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.54, 8), darkIron);
+  const tCross = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.54, 10), darkIron);
   tCross.rotation.x = Math.PI / 2;
-  tCross.position.set(0.56, 1.54, 0);
-  trawler.add(tCross);
-  const tLamp = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 10), warmLampMat);
-  tLamp.position.set(0.56, 1.84, 0);
-  trawler.add(tLamp);
-
-  const trawlerSmoke = [];
-  const funnelPuffGeo = new THREE.SphereGeometry(0.135, 12, 10);
-  for (let s = 0; s < 5; s++) {
-    const puff = new THREE.Mesh(
-      funnelPuffGeo,
-      new THREE.MeshBasicMaterial({ color: '#f1f5f9', transparent: true, opacity: 0.42, depthWrite: false })
+  tCross.position.set(0.56, 1.56, 0);
+  const tLamp = new THREE.Mesh(new THREE.SphereGeometry(0.044, 12, 10), warmLampMat);
+  tLamp.position.set(0.56, 1.88, 0);
+  const tLampHalo = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: lampHaloTex, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending, depthWrite: false })
+  );
+  tLampHalo.position.set(0.56, 1.88, 0);
+  tLampHalo.scale.set(0.36, 0.36, 1);
+  // Taut maritime rigging stay cables from masthead to bow & wheelhouse roof!
+  [
+    [new THREE.Vector3(0.56, 1.82, 0), new THREE.Vector3(1.44, 0.62, 0)],
+    [new THREE.Vector3(0.56, 1.76, 0), new THREE.Vector3(-0.08, 1.15, -0.24)],
+    [new THREE.Vector3(0.56, 1.76, 0), new THREE.Vector3(-0.08, 1.15, 0.24)],
+    [new THREE.Vector3(0.56, 1.66, 0), new THREE.Vector3(1.16, 1.50, 0)],
+  ].forEach(([p0, p1]) => {
+    const stay = new THREE.Mesh(
+      new THREE.TubeGeometry(new THREE.LineCurve3(p0, p1), 4, 0.006, 5, false),
+      darkIron
     );
-    puff.userData = { phase: s / 5 };
+    trawler.add(stay);
+  });
+  trawler.add(tMast, tMastCollar, tBoom, tCross, tLamp, tLampHalo);
+
+  // Soft feathered billowing funnel smoke sprites (replaces hard soap-bubble spheres!)
+  const trawlerSmoke = [];
+  for (let s = 0; s < 6; s++) {
+    const puff = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: funnelSmokeTex, transparent: true, opacity: 0.44, depthWrite: false })
+    );
+    puff.userData = { phase: s / 6 };
     trawler.add(puff);
     trawlerSmoke.push(puff);
   }
 
   // Feathered bubbly V-wake behind trawler stern
   const trawlerWake = new THREE.Group();
-  const tWakePlane = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 1.2), wakeMat);
+  const tWakePlane = new THREE.Mesh(new THREE.PlaneGeometry(2.40, 1.24), wakeMat);
   tWakePlane.rotation.x = -Math.PI / 2;
-  tWakePlane.position.set(-2.55, 0.04, 0);
+  tWakePlane.position.set(-2.58, 0.04, 0);
   trawlerWake.add(tWakePlane);
   trawler.add(trawlerWake);
   enableShadows(trawler);

@@ -783,6 +783,13 @@ const RRGTabletopBoard = forwardRef(function RRGTabletopBoard(
     let elapsed = 0;
     let volcanoStateInit = false;
 
+    // Exact world-space axes for physical 3D reflection flips & planar rotations (zero per-frame allocations!)
+    const WORLD_AXIS_X = new THREE.Vector3(1, 0, 0);
+    const WORLD_AXIS_Y = new THREE.Vector3(0, 1, 0);
+    const WORLD_AXIS_Z = new THREE.Vector3(0, 0, 1);
+    const WORLD_AXIS_YX = new THREE.Vector3(1, 0, -1).normalize();
+    const WORLD_AXIS_YNX = new THREE.Vector3(1, 0, 1).normalize();
+
     const spotOverlapsAnyTile = (sx, sy, radius, tileBoxes) => {
       for (const box of tileBoxes) {
         if (sx + radius > box.minX - 0.14 && sx - radius < box.maxX + 0.14 && sy + radius > box.minY - 0.14 && sy - radius < box.maxY + 0.14) {
@@ -1272,6 +1279,10 @@ const RRGTabletopBoard = forwardRef(function RRGTabletopBoard(
               player.y = finalPoint.y;
               player.drawX = finalPoint.x;
               player.drawY = finalPoint.y;
+              // Permanently commit reflection / rotation orientation on confirmed moves so image NEVER reverts!
+              if (!motion.previewOnly && motion.card && h.applyCardToRrgOrient) {
+                player.orient = h.applyCardToRrgOrient(player.orient, motion.card);
+              }
               player.motion = null;
               player.motionLift = 0;
               player.motionTilt = 0;
@@ -1293,21 +1304,26 @@ const RRGTabletopBoard = forwardRef(function RRGTabletopBoard(
               const eased = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2;
               const hop = Math.sin(raw * Math.PI);
               let nextPoint;
-              if (motion.mode === 'rotation' && motion.center && motion.radius > 0.05) {
-                const angle = motion.startAngle + motion.signedAngle * eased;
-                nextPoint = {
-                  x: motion.center.x + Math.cos(angle) * motion.radius,
-                  y: motion.center.y + Math.sin(angle) * motion.radius,
-                };
-                const rawDest = motion.rawDestination || motion.destination;
-                if ((rawDest.x !== motion.destination.x || rawDest.y !== motion.destination.y) && raw > 0.9) {
-                  const blend = (raw - 0.9) / 0.1;
+              if (motion.mode === 'rotation') {
+                if (motion.center && motion.radius > 0.05) {
+                  const angle = motion.startAngle + motion.signedAngle * eased;
                   nextPoint = {
-                    x: nextPoint.x + (motion.destination.x - nextPoint.x) * blend,
-                    y: nextPoint.y + (motion.destination.y - nextPoint.y) * blend,
+                    x: motion.center.x + Math.cos(angle) * motion.radius,
+                    y: motion.center.y + Math.sin(angle) * motion.radius,
                   };
+                  const rawDest = motion.rawDestination || motion.destination;
+                  if ((rawDest.x !== motion.destination.x || rawDest.y !== motion.destination.y) && raw > 0.9) {
+                    const blend = (raw - 0.9) / 0.1;
+                    nextPoint = {
+                      x: nextPoint.x + (motion.destination.x - nextPoint.x) * blend,
+                      y: nextPoint.y + (motion.destination.y - nextPoint.y) * blend,
+                    };
+                  }
+                } else {
+                  nextPoint = { x: motion.from.x, y: motion.from.y };
                 }
-                player.motionTransformRotation = -(motion.signedAngle || 0) * eased;
+                // Positive Y rotation in Three.js matches Cartesian CCW (+signedAngle) and CW (-signedAngle) seamlessly!
+                player.motionTransformRotation = (motion.signedAngle || 0) * eased;
               } else {
                 nextPoint = {
                   x: motion.from.x + (motion.to.x - motion.from.x) * eased,
@@ -1317,7 +1333,7 @@ const RRGTabletopBoard = forwardRef(function RRGTabletopBoard(
               }
               player.drawX = nextPoint.x;
               player.drawY = nextPoint.y;
-              player.motionLift = hop * 1.95;
+              player.motionLift = hop * (motion.card?.type === 'pantulan' ? 2.55 : 1.75);
               if (raw >= 1) {
                 player.trail.push({ x: motion.destination.x, y: motion.destination.y, time: performance.now() });
                 finishMotion();
@@ -1404,7 +1420,8 @@ const RRGTabletopBoard = forwardRef(function RRGTabletopBoard(
             : `P${player.id}`;
           const displayName = extraCount > 0 ? `${baseName} (+${extraCount})` : baseName;
           const badgeW = isCurrent ? (extraCount > 0 ? 228 : 176) : (extraCount > 0 ? 132 : 76);
-          const shapeSig = `${idx}:${player.color}:${player.finished ? 1 : 0}`;
+          const orientKey = Array.isArray(player.orient) ? player.orient.join(',') : '1,0,0,1';
+          const shapeSig = `${idx}:${player.color}:${player.finished ? 1 : 0}:${orientKey}`;
 
           if (!entry) {
             const holder = new THREE.Group();
@@ -1501,19 +1518,28 @@ const RRGTabletopBoard = forwardRef(function RRGTabletopBoard(
           entry.tileWrap.scale.setScalar(1.0);
           entry.tileWrap.position.y = (player.motionLift || 0) + (isCurrent ? 0.008 : 0);
 
-          // Expressive 3D reflection flip / rotation spin while moving!
-          let flipX = 0;
-          let flipZ = 0;
+          // Expressive physically-accurate 3D mirror flip (0 -> 180 deg around exact mirror axis) or rotation spin!
           if (player.motion?.card?.type === 'pantulan') {
             const p = Math.min(1, (now - player.motion.startedAt) / Math.max(1, player.motion.duration));
-            const flipAngle = Math.sin(p * Math.PI) * Math.PI;
-            if (player.motion.card.axis === 'x' || player.motion.card.axis === 'yLine') {
-              flipX = flipAngle;
-            } else {
-              flipZ = flipAngle;
-            }
+            const eased = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+            const flipAngle = player.motion.previewOnly
+              ? Math.sin(p * Math.PI) * Math.PI * 0.65
+              : eased * Math.PI;
+            const axis = player.motion.card.axis;
+            const mirrorVec =
+              axis === 'x' || axis === 'yLine'
+                ? WORLD_AXIS_X
+                : axis === 'yx'
+                  ? WORLD_AXIS_YX
+                  : axis === 'ynx'
+                    ? WORLD_AXIS_YNX
+                    : WORLD_AXIS_Z;
+            entry.tileWrap.quaternion.setFromAxisAngle(mirrorVec, flipAngle);
+          } else if (player.motion?.mode === 'rotation') {
+            entry.tileWrap.quaternion.setFromAxisAngle(WORLD_AXIS_Y, player.motionTransformRotation || 0);
+          } else {
+            entry.tileWrap.quaternion.identity();
           }
-          entry.tileWrap.rotation.set(flipX, player.motionTransformRotation || 0, flipZ);
 
           entry.ring.visible = isCurrent;
           if (isCurrent) {
@@ -1540,7 +1566,8 @@ const RRGTabletopBoard = forwardRef(function RRGTabletopBoard(
           const hp = 1 + Math.sin(t * 6) * 0.12;
           hoverRing.scale.setScalar(hp);
 
-          const hoverTileSig = `${game.currentPlayer}:${game.card.type}:${game.card.page}:${activePl.x},${activePl.y}`;
+          const activeOrientKey = Array.isArray(activePl.orient) ? activePl.orient.join(',') : '1,0,0,1';
+          const hoverTileSig = `${game.currentPlayer}:${game.card.type}:${game.card.page}:${activePl.x},${activePl.y}:${activeOrientKey}`;
           if (hoverTileSig !== lastHoverTileSig) {
             lastHoverTileSig = hoverTileSig;
             if (hoverTileObj) {
@@ -1595,8 +1622,9 @@ const RRGTabletopBoard = forwardRef(function RRGTabletopBoard(
           selRing.scale.setScalar(sp);
           selTileSlot.position.y = 0.008;
 
-          const selTileSig = `${game.currentPlayer}:${game.card?.type || 'none'}:${game.card?.page || 0}:${activePl.x},${activePl.y}`;
-          if (selTileSig !== lastSelTileSig) {
+          const activeOrientKey = Array.isArray(activePl.orient) ? activePl.orient.join(',') : '1,0,0,1';
+          const selTileSig = `${game.currentPlayer}:${game.card?.type || 'none'}:${game.card?.page || 0}:${activePl.x},${activePl.y}:${activeOrientKey}`;
+          if (selTileSig !== lastSelTileSig && !game.animating) {
             lastSelTileSig = selTileSig;
             if (selTileObj) {
               selTileSlot.remove(selTileObj.group);

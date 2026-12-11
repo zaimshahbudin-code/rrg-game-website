@@ -2849,13 +2849,51 @@ const getPlayerDisplayName = (player, lang = 'ms') => {
   return name;
 };
 
+const DEFAULT_RRG_ORIENT = [1, 0, 0, 1];
+
+const isValidRrgOrient = (o) =>
+  Array.isArray(o) &&
+  o.length === 4 &&
+  o.every((n) => n === -1 || n === 0 || n === 1) &&
+  Math.abs(o[0] * o[3] - o[1] * o[2]) === 1;
+
+const getRrgCardLinearMatrix = (card) => {
+  if (!card) return DEFAULT_RRG_ORIENT;
+  if (card.type === 'pantulan') {
+    if (card.axis === 'x' || card.axis === 'yLine') return [1, 0, 0, -1];
+    if (card.axis === 'y' || card.axis === 'xLine') return [-1, 0, 0, 1];
+    if (card.axis === 'yx') return [0, 1, 1, 0];
+    if (card.axis === 'ynx') return [0, -1, -1, 0];
+  }
+  if (card.type === 'putaran') {
+    const quarterTurns = ((Math.round((card.angle || 0) / 90) % 4) + 4) % 4;
+    const turns = card.dir === 'ccw' ? (4 - quarterTurns) % 4 : quarterTurns;
+    if (turns === 1) return [0, 1, -1, 0];
+    if (turns === 2) return [-1, 0, 0, -1];
+    if (turns === 3) return [0, -1, 1, 0];
+  }
+  return DEFAULT_RRG_ORIENT;
+};
+
+const applyCardToRrgOrient = (orient, card) => {
+  const [oa, ob, oc, od] = isValidRrgOrient(orient) ? orient : DEFAULT_RRG_ORIENT;
+  const [ma, mb, mc, md] = getRrgCardLinearMatrix(card);
+  return [
+    ma * oa + mb * oc,
+    ma * ob + mb * od,
+    mc * oa + md * oc,
+    mc * ob + md * od,
+  ];
+};
+
 const getPlayerObjectPolygon = (player, index = 0, lang = 'ms') => {
   if (!player) return null;
   const shapeDef = RRG_SHAPE_VERTICES[index % RRG_SHAPE_VERTICES.length];
+  const [oa, ob, oc, od] = isValidRrgOrient(player.orient) ? player.orient : DEFAULT_RRG_ORIENT;
   const vertices = shapeDef.relative.map((rel, i) => ({
     label: shapeDef.labels[i],
-    x: player.x + rel.dx,
-    y: player.y + rel.dy,
+    x: player.x + oa * rel.dx + ob * rel.dy,
+    y: player.y + oc * rel.dx + od * rel.dy,
   }));
   const name = lang === 'en' ? (shapeDef.name_en || shapeDef.name) : shapeDef.name;
   return { name, vertices };
@@ -3289,6 +3327,7 @@ const SectionRRGs = () => {
         ...player,
         x: destination.x,
         y: destination.y,
+        orient: applyCardToRrgOrient(player.orient, card),
         score: player.score + scoreDelta + bonus,
         finished: reachedSafe || player.finished,
         finishOrder,
@@ -3721,6 +3760,7 @@ export const RRGCanvasGame = ({ lang = 'ms', sessionUser }) => {
     y: 0,
     drawX: 0,
     drawY: 0,
+    orient: [...DEFAULT_RRG_ORIENT],
     score: 100,
     skipTurns: 0,
     extraTurns: 0,
@@ -3765,7 +3805,7 @@ export const RRGCanvasGame = ({ lang = 'ms', sessionUser }) => {
         const saveData = {
           currentPlayer: game.currentPlayer,
           players: (game.players || []).map(p => ({
-            id: p.id, name: p.name, x: p.x, y: p.y, score: p.score, skipTurns: p.skipTurns, extraTurns: p.extraTurns, finished: p.finished, finishOrder: p.finishOrder, color: p.color, ring: p.ring
+            id: p.id, name: p.name, x: p.x, y: p.y, orient: isValidRrgOrient(p.orient) ? p.orient : [...DEFAULT_RRG_ORIENT], score: p.score, skipTurns: p.skipTurns, extraTurns: p.extraTurns, finished: p.finished, finishOrder: p.finishOrder, color: p.color, ring: p.ring
           })),
           dice: game.dice,
           card: game.card,
@@ -3993,7 +4033,11 @@ export const RRGCanvasGame = ({ lang = 'ms', sessionUser }) => {
 
   const animatePlayerMove = useCallback((game, player, destination, card = null, options = {}) => new Promise((resolve) => {
     const from = { x: player.x, y: player.y };
-    if (from.x === destination.x && from.y === destination.y) {
+    const isInPlaceTransform =
+      from.x === destination.x &&
+      from.y === destination.y &&
+      (card?.type === 'pantulan' || card?.type === 'putaran');
+    if (from.x === destination.x && from.y === destination.y && !isInPlaceTransform) {
       player.landingPulseAt = performance.now();
       resolve();
       return;
@@ -4055,7 +4099,7 @@ export const RRGCanvasGame = ({ lang = 'ms', sessionUser }) => {
         previewOnly: !!options.previewOnly,
         returnTo: options.previewOnly ? from : null,
         startedAt,
-        duration: getTransformMotionDuration(from, destination, card),
+        duration: isInPlaceTransform ? 1550 : getTransformMotionDuration(from, destination, card),
         pixelVector: { x: toPixel.px - fromPixel.px, y: toPixel.py - fromPixel.py },
         onDone: done,
       };
@@ -4403,6 +4447,7 @@ export const RRGCanvasGame = ({ lang = 'ms', sessionUser }) => {
     game.solutionPreview = null;
     player.trail.push({ x: player.x, y: player.y, time: performance.now() });
     await animatePlayerMove(game, player, destination, game.card);
+    game.selected = null;
     const { note, effectType } = resolveItem(game, player, destination);
     const emoji = effectType === 'boom' ? '💣' : effectType === 'coin' ? '💰' : '✅';
     showPopup(emoji, lang === 'en' ? 'Correct Answer!' : 'Jawapan Tepat!', note);
@@ -4446,6 +4491,7 @@ export const RRGCanvasGame = ({ lang = 'ms', sessionUser }) => {
           ...p,
           x: Number.isFinite(p.x) ? p.x : 0,
           y: Number.isFinite(p.y) ? p.y : 0,
+          orient: isValidRrgOrient(p.orient) ? p.orient : [...DEFAULT_RRG_ORIENT],
           trail: [],
           motion: null,
           motionLift: 0,
@@ -4505,6 +4551,7 @@ export const RRGCanvasGame = ({ lang = 'ms', sessionUser }) => {
     getPlayerDisplayName,
     getPlayerObjectPolygon,
     getTransformedPolygon,
+    applyCardToRrgOrient,
     getRrgRawTransformPoint,
     getRrgReflectionGuideSegment,
     getRrgReflectionFoot,

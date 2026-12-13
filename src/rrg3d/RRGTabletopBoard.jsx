@@ -16,13 +16,14 @@ import {
 } from './boardData';
 import {
   createBoardFloorTexture,
-  createWalnutTableTexture,
-  createBirchFrameTexture,
+  createSeaChartGridTexture,
+  createOpenOceanSeabedTexture,
+  createTropicalSkyTexture,
   createFloatingBadgeTexture,
 } from './boardTexture';
 import {
   toWorld,
-  buildTableAndFrame,
+  buildOpenOceanAndIsland,
   buildResinOceanAndLagoon,
   buildBukitKristal,
   buildRedBarnAndRanch,
@@ -118,10 +119,10 @@ const RRGTabletopBoard = forwardRef(function RRGTabletopBoard(
     const width = container.clientWidth || window.innerWidth || 900;
     const height = container.clientHeight || 620;
 
-    // 1. Scene, Warm Tabletop Lighting & Renderer
+    // 1. Scene, Sunlit Tropical Open-Ocean Horizon & Renderer
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#2a1b12');
-    scene.fog = new THREE.Fog('#2a1b12', 62, 118);
+    scene.background = new THREE.Color('#b4e3f6');
+    scene.fog = new THREE.Fog('#b4e3f6', 78, 255);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -133,26 +134,26 @@ const RRGTabletopBoard = forwardRef(function RRGTabletopBoard(
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.92;
+    renderer.toneMappingExposure = 0.94;
     renderer.domElement.className = 'rrg-game-canvas';
-    renderer.domElement.setAttribute('aria-label', 'Running Rangers Game 3D Tabletop Board');
+    renderer.domElement.setAttribute('aria-label', 'Running Rangers Game 3D Open Ocean Island');
 
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
-    // Subtle studio HDRI reflections (keeps glossy resin water, lacquered pawns & gems shining without overexposing!)
+    // Subtle HDRI reflections (keeps glossy sunlit tropical ocean, lacquered pieces & gems gleaming cleanly!)
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
     const envRT = pmremGenerator.fromScene(roomEnv, 0.04);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.32;
+    scene.environmentIntensity = 0.34;
     roomEnv.dispose();
     pmremGenerator.dispose();
 
     const maxAnisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy());
 
-    // 2. Camera & OrbitControls
-    const camera = new THREE.PerspectiveCamera(36, width / height, 0.2, 220);
+    // 2. Camera & OrbitControls (far plane 420 encloses the 310-radius sunlit tropical sky dome!)
+    const camera = new THREE.PerspectiveCamera(36, width / height, 0.2, 420);
 
     // Post-Processing: Multisampled HDR EffectComposer + STRICT selective optical UnrealBloomPass + ACES OutputPass
     const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
@@ -187,9 +188,9 @@ const RRGTabletopBoard = forwardRef(function RRGTabletopBoard(
     controls.enableDamping = true;
     controls.dampingFactor = 0.085;
     controls.minDistance = 12;
-    controls.maxDistance = 76;
+    controls.maxDistance = 96;
     controls.minPolarAngle = 0.01;
-    controls.maxPolarAngle = 1.14; // keep camera comfortably above the table
+    controls.maxPolarAngle = 1.26; // lets players admire Pulau Idaman against the tropical ocean & cloud horizon!
     controls.screenSpacePanning = false;
     controls.panSpeed = 0.95;
     controls.rotateSpeed = 0.65;
@@ -270,35 +271,42 @@ const RRGTabletopBoard = forwardRef(function RRGTabletopBoard(
     controls.update();
     applyDragMode(dragModeRef.current, viewModeRef.current);
 
-    // 3. Balanced Warm Studio Tabletop Lighting (rich contrast & crisp shadows, zero whiteout!)
-    const hemiLight = new THREE.HemisphereLight('#fff5e0', '#3d2718', 0.44);
+    // 3. Balanced Tropical Coastal Daylight Lighting (crisp warm sunlight, sunlit turquoise sky-ocean bounce!)
+    const hemiLight = new THREE.HemisphereLight('#eaf6ff', '#3a8694', 0.54);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight('#ffefd6', 1.22);
-    keyLight.position.set(-18, 32, 15);
+    const keyLight = new THREE.DirectionalLight('#fff5de', 1.28);
+    keyLight.position.set(-20, 34, 16);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(2048, 2048);
-    keyLight.shadow.camera.left = -22;
-    keyLight.shadow.camera.right = 22;
-    keyLight.shadow.camera.top = 22;
-    keyLight.shadow.camera.bottom = -22;
+    keyLight.shadow.camera.left = -24;
+    keyLight.shadow.camera.right = 24;
+    keyLight.shadow.camera.top = 24;
+    keyLight.shadow.camera.bottom = -24;
     keyLight.shadow.camera.near = 6;
-    keyLight.shadow.camera.far = 84;
+    keyLight.shadow.camera.far = 92;
     keyLight.shadow.bias = -0.0005;
     keyLight.shadow.normalBias = 0.025;
     scene.add(keyLight);
 
-    // Gentle cool-turquoise rim fill from back-right so resin waves & lighthouse catch specular highlights
-    const rimLight = new THREE.DirectionalLight('#99e6ff', 0.26);
-    rimLight.position.set(24, 15, -20);
+    // Crisp cool-azure sea rim fill from back-right so open waves, boats & lighthouse gleam cleanly!
+    const rimLight = new THREE.DirectionalLight('#9be8ff', 0.34);
+    rimLight.position.set(24, 16, -20);
     scene.add(rimLight);
 
-    // 4. Build the Physical Tabletop Board & All Diorama Miniatures
-    const walnutTex = createWalnutTableTexture(maxAnisotropy);
-    const birchTex = createBirchFrameTexture(maxAnisotropy);
+    // 4. Build the Boundless Open Tropical Ocean, Sky Horizon, Island Sandbank & All Living Miniatures!
     let boardTex = createBoardFloorTexture(langRef.current, maxAnisotropy);
+    let seaChartTex = createSeaChartGridTexture(langRef.current, maxAnisotropy);
+    const skyTex = createTropicalSkyTexture();
+    const seabedTex = createOpenOceanSeabedTexture(maxAnisotropy);
 
-    const { root: boardRoot, boardMat } = buildTableAndFrame(walnutTex, birchTex, boardTex);
+    const {
+      root: boardRoot,
+      boardMat,
+      seaChartMat,
+      skyDome,
+      animatedBuoys,
+    } = buildOpenOceanAndIsland(boardTex, seaChartTex, skyTex, seabedTex);
     scene.add(boardRoot);
 
     const ocean = buildResinOceanAndLagoon();
@@ -620,6 +628,11 @@ const RRGTabletopBoard = forwardRef(function RRGTabletopBoard(
         boardMat.needsUpdate = true;
         boardTex.dispose();
         boardTex = nextTex;
+        const nextSeaTex = createSeaChartGridTexture(newLang, maxAnisotropy);
+        seaChartMat.map = nextSeaTex;
+        seaChartMat.needsUpdate = true;
+        seaChartTex.dispose();
+        seaChartTex = nextSeaTex;
         plaqueAndZones.updateLanguage(newLang);
       },
       applyViewMode(mode) {
@@ -899,6 +912,10 @@ const RRGTabletopBoard = forwardRef(function RRGTabletopBoard(
       }
     };
 
+    const _shipPos = new THREE.Vector3();
+    const _shipTan = new THREE.Vector3();
+    const _shipTanNext = new THREE.Vector3();
+
     const tick = (now) => {
       rafId = window.requestAnimationFrame(tick);
       const dt = Math.min(0.05, (now - lastNow) / 1000 || 1 / 60);
@@ -920,22 +937,61 @@ const RRGTabletopBoard = forwardRef(function RRGTabletopBoard(
         if (p >= 1) camAnim = null;
       }
 
-      // Clamp pan target inside board frame so user never loses the island off-screen
-      controls.target.x = THREE.MathUtils.clamp(controls.target.x, -16, 16);
-      controls.target.z = THREE.MathUtils.clamp(controls.target.z, -16, 16);
+      // Keep pan target within generous open-ocean island reach so players can admire cruising vessels freely!
+      controls.target.x = THREE.MathUtils.clamp(controls.target.x, -24, 24);
+      controls.target.z = THREE.MathUtils.clamp(controls.target.z, -24, 24);
       controls.target.y = THREE.MathUtils.clamp(controls.target.y, -1.5, 2.5);
       controls.update();
 
-      // --- Living Diorama Ambient Animations ---
-      // 1. Resin waves normal shimmer, drifting lagoon caustics & delicate optical sun-glint stars
+      // --- Living Open-Ocean Island Ambient Animations ---
+      // 1. Boundless tropical ocean ripples, shallow reef caustics, lapping surf, sky drift, buoys & distant sailboats!
+      if (skyDome) {
+        skyDome.rotation.y = t * 0.0022;
+      }
       if (ocean.waterNormal) {
         ocean.waterNormal.offset.set(t * 0.016, -t * 0.012);
+      }
+      if (ocean.animated.reefCaustics) {
+        ocean.animated.reefCaustics.offset.set(-t * 0.011, t * 0.008);
       }
       if (ocean.animated.lagoonCaustics) {
         ocean.animated.lagoonCaustics.offset.set(t * 0.014, t * 0.009);
       }
+      ocean.animated.foamRings.forEach((ring) => {
+        const wave = Math.sin(t * 1.45 + (ring.userData.phase || 0));
+        ring.position.y = wave * 0.008;
+        ring.material.opacity = (ring.userData.baseOpacity || 0.8) * (0.82 + wave * 0.18);
+      });
       ocean.animated.waveCrests.forEach((crest) => {
-        crest.position.y = Math.sin(t * 1.4 + crest.userData.phase) * 0.03;
+        crest.position.y = (crest.userData.baseY ?? -0.012) + Math.sin(t * 1.4 + crest.userData.phase) * 0.024;
+      });
+      animatedBuoys?.forEach((b) => {
+        b.group.position.y = b.baseY + Math.sin(t * 1.85 + b.phase) * 0.032;
+        b.group.rotation.z = Math.sin(t * 1.35 + b.phase) * 0.095;
+        b.group.rotation.x = Math.cos(t * 1.15 + b.phase) * 0.075;
+        b.lampMat.emissiveIntensity = 1.4 + Math.pow(Math.max(0, Math.sin(t * 2.2 + b.phase)), 4) * 2.2;
+        const rs = 0.92 + Math.sin(t * 1.85 + b.phase) * 0.12;
+        b.ripple.scale.set(rs, rs, 1);
+      });
+      if (plaqueAndZones.pontoon) {
+        plaqueAndZones.pontoon.position.y = 0.03 + Math.sin(t * 1.35) * 0.018;
+        plaqueAndZones.pontoon.rotation.z = Math.sin(t * 1.05) * 0.016;
+        plaqueAndZones.pontoon.rotation.x = Math.cos(t * 0.92) * 0.012;
+      }
+      ocean.animated.distantSailboats?.forEach((sb) => {
+        const ang = t * sb.speed + sb.phase;
+        const sx = sb.cx + Math.cos(ang) * sb.rx;
+        const sy = sb.cy + Math.sin(ang) * sb.ry;
+        const vx = -Math.sin(ang) * sb.rx * sb.speed;
+        const vy = Math.cos(ang) * sb.ry * sb.speed;
+        sb.mesh.position.set(sx, -0.03 + Math.sin(t * 1.6 + sb.phase) * 0.035, -sy);
+        // Sculpted hull bow faces +X -> 'YZX' keeps yaw & wind heel cleanly in local hull frame at all 360°!
+        sb.mesh.rotation.order = 'YZX';
+        sb.mesh.rotation.y = Math.atan2(vy, vx);
+        sb.mesh.rotation.x = 0.075 + Math.sin(t * 1.2 + sb.phase) * 0.04;
+      });
+      ocean.animated.distantPalms?.forEach(({ crown, phase }) => {
+        crown.rotation.z = Math.sin(t * 1.3 + phase) * 0.055;
       });
       ocean.animated.sparkles.forEach((sp) => {
         const pulse = 0.15 + Math.pow(Math.max(0, Math.sin(t * 2.2 + sp.userData.phase)), 3) * 0.85;
@@ -1169,36 +1225,59 @@ const RRGTabletopBoard = forwardRef(function RRGTabletopBoard(
         });
       }
 
-      // 8. Coastal Ships Cruising, Rescue Rafts Bobbing & Flock of Flapping Seabirds!
+      // 8. Free-Roaming Open-Ocean Ships (360° Full-Sea Voyages!), Patrolling Rescue Zodiacs & Soaring Seagulls!
       ships.animatedBoats.forEach((b) => {
-        if (b.kind === 'yacht') {
-          // Luxury yacht glides smoothly back-and-forth along the NW safe-zone bay
-          const s = Math.sin(t * 0.28);
-          const ds = Math.cos(t * 0.28);
-          const yx = -12.8 + s * 1.2;
-          const yy = 10.6 + Math.cos(t * 0.28) * 0.55;
-          b.mesh.position.set(yx, b.baseY + Math.sin(t * 1.7) * b.bobAmp, -yy);
-          b.mesh.rotation.y = (ds >= 0 ? 0.15 : Math.PI + 0.15) + Math.sin(t * 0.5) * 0.08;
-          b.mesh.rotation.z = Math.sin(t * 1.4) * 0.04;
-          if (b.wake) b.wake.scale.x = 0.8 + Math.abs(ds) * 0.45;
-        } else if (b.kind === 'trawler') {
-          // Red/White Trawler patrols gently along the North Zon Selamat channel with funnel smoke!
-          const s = Math.sin(t * 0.24);
-          const ds = Math.cos(t * 0.24);
-          const tx = 6.8 + s * 2.1;
-          const ty = 14.05 + Math.sin(t * 0.48) * 0.18;
-          b.mesh.position.set(tx, b.baseY + Math.sin(t * 1.5 + 1.2) * b.bobAmp, -ty);
-          b.mesh.rotation.y = ds >= 0 ? -0.04 : Math.PI - 0.04;
-          b.mesh.rotation.z = Math.sin(t * 1.3 + 1.2) * 0.045;
-          b.smoke?.forEach((puff) => {
-            const p = (t * 0.48 + puff.userData.phase) % 1;
-            puff.position.set(-0.64 - p * 1.15, 1.66 + p * 1.05, Math.sin(t * 2 + puff.userData.phase * 6) * 0.12);
-            const s = 0.24 + p * 0.56;
-            puff.scale.set(s, s * 0.88, 1);
-            puff.material.opacity = Math.sin(p * Math.PI) * 0.44;
-          });
+        if ((b.kind === 'yacht' || b.kind === 'trawler') && b.route) {
+          const u = ((t * b.speed + b.phase) % 1 + 1) % 1;
+          const uNext = (u + 0.014) % 1;
+          b.route.getPointAt(u, _shipPos);
+          b.route.getTangentAt(u, _shipTan);
+          b.route.getTangentAt(uNext, _shipTanNext);
+
+          const yaw = Math.atan2(-_shipTan.z, _shipTan.x);
+          // Positive turn = steering starboard (clockwise); negative = steering port (CCW)
+          const turn = _shipTan.x * _shipTanNext.z - _shipTan.z * _shipTanNext.x;
+          const heelFactor = b.kind === 'yacht' ? 1.15 : 0.65;
+          const heel = THREE.MathUtils.clamp(turn * heelFactor, -0.10, 0.10);
+
+          b.mesh.position.set(
+            _shipPos.x,
+            b.baseY + Math.sin(t * (b.kind === 'yacht' ? 1.7 : 1.5) + b.phase * 6) * b.bobAmp,
+            _shipPos.z
+          );
+          // 'YZX' order keeps yaw (Y), bow pitch (Z) & marine heel/roll (X) strictly in local vessel axes at all 360°!
+          b.mesh.rotation.order = 'YZX';
+          b.mesh.rotation.y = yaw;
+          b.mesh.rotation.z = Math.sin(t * 1.45 + b.phase * 5) * 0.026;
+          b.mesh.rotation.x = heel + Math.sin(t * 1.3 + b.phase * 4) * 0.032;
+
+          if (b.wake) {
+            b.wake.scale.x = 1.05 + Math.sin(t * 3.4 + b.phase * 6) * 0.14;
+          }
+          if (b.smoke) {
+            b.smoke.forEach((puff) => {
+              const p = (t * 0.48 + puff.userData.phase) % 1;
+              puff.position.set(-0.64 - p * 1.35, 1.66 + p * 1.08, Math.sin(t * 2 + puff.userData.phase * 6) * 0.13);
+              const s = 0.24 + p * 0.58;
+              puff.scale.set(s, s * 0.88, 1);
+              puff.material.opacity = Math.sin(p * Math.PI) * 0.44;
+            });
+          }
+        } else if (b.patrol) {
+          // Active coastal patrol Zodiac cruising smoothly along open bay channels!
+          const p = b.patrol;
+          const ang = t * p.speed + b.phase;
+          const rx = p.cx + Math.cos(ang) * p.rx;
+          const ry = p.cy + Math.sin(ang) * p.ry;
+          const vx = -Math.sin(ang) * p.rx * p.speed;
+          const vy = Math.cos(ang) * p.ry * p.speed;
+          b.mesh.position.set(rx, b.baseY + Math.sin(t * 2.1 + b.phase) * b.bobAmp, -ry);
+          b.mesh.rotation.order = 'YZX';
+          b.mesh.rotation.y = Math.atan2(vy, vx);
+          b.mesh.rotation.z = Math.sin(t * 2.3 + b.phase) * 0.045;
+          b.mesh.rotation.x = Math.cos(t * 1.8 + b.phase) * 0.055;
         } else {
-          // Rescue rafts bob & drift gently on anchor along the resin waves
+          // Moored cove rescue rafts bob & drift gently on anchor along the coastal waves
           b.mesh.position.y = b.baseY + Math.sin(t * 1.8 + b.phase) * b.bobAmp;
           b.mesh.position.x = b.baseX + Math.sin(t * 0.7 + b.phase) * 0.08;
           b.mesh.position.z = -(b.baseYGrid + Math.cos(t * 0.6 + b.phase) * 0.08);
@@ -1213,12 +1292,37 @@ const RRGTabletopBoard = forwardRef(function RRGTabletopBoard(
         const by = bird.cy + Math.sin(ang) * bird.ry;
         const vx = -Math.sin(ang) * bird.rx * bird.speed;
         const vy = Math.cos(ang) * bird.ry * bird.speed;
-        bird.mesh.position.set(bx, bird.h + Math.sin(t * 1.6 + bird.phase) * 0.45, -by);
+
+        // Natural coastal seagull cycle: alternates gracefully between rhythmic 2-joint wingbeats & serene M-arch glides!
+        const soarWave = Math.sin(t * 0.95 + bird.phase * 1.7);
+        const flapWeight = THREE.MathUtils.smoothstep(soarWave, -0.25, 0.45);
+        const wPhase = t * bird.flapSpeed + bird.phase * 2.3;
+
+        // Inner wing sweeps smoothly; outer hand wing trails in phase for authentic whip-like S-wave bird flight!
+        const glideInner = 0.26;
+        const glideOuter = -0.34;
+        const flapInner = 0.12 + Math.sin(wPhase) * 0.44;
+        const flapOuter = -0.14 + Math.sin(wPhase - 0.88) * 0.56;
+        const innerAngle = THREE.MathUtils.lerp(glideInner, flapInner, flapWeight);
+        const outerAngle = THREE.MathUtils.lerp(glideOuter, flapOuter, flapWeight);
+
+        const bob = Math.sin(t * 1.35 + bird.phase) * 0.42 - Math.cos(wPhase) * 0.048 * flapWeight;
+        const climbSlope = Math.cos(t * 1.35 + bird.phase) * 0.12;
+        bird.mesh.position.set(bx, bird.h + bob, -by);
         bird.mesh.rotation.y = Math.atan2(vx, -vy);
-        bird.mesh.rotation.z = bird.speed > 0 ? -0.22 : 0.22; // natural banking into turn!
-        const flap = Math.sin(t * bird.flapSpeed + bird.phase) * 0.58;
-        bird.wingL.rotation.z = flap;
-        bird.wingR.rotation.z = -flap;
+        bird.mesh.rotation.x = -climbSlope;
+        bird.mesh.rotation.z = (bird.speed > 0 ? -0.24 : 0.24) + Math.sin(t * 0.8 + bird.phase) * 0.06;
+
+        // Symmetric left/right wing articulation (+Z lifts right wing UP, -Z lifts left wing UP!)
+        bird.wingR.rotation.z = innerAngle;
+        bird.wingL.rotation.z = -innerAngle;
+        if (bird.outerR && bird.outerL) {
+          bird.outerR.rotation.z = outerAngle;
+          bird.outerL.rotation.z = -outerAngle;
+        }
+        if (bird.tail) {
+          bird.tail.rotation.x = -0.05 + climbSlope * 0.5 + Math.sin(wPhase) * 0.04 * flapWeight;
+        }
       });
 
       // 9. Gentle tropical breeze swaying trees
@@ -1817,9 +1921,11 @@ const RRGTabletopBoard = forwardRef(function RRGTabletopBoard(
       composer.dispose();
       bloomRenderTarget.dispose();
       envRT.dispose();
-      walnutTex.dispose();
-      birchTex.dispose();
       boardTex.dispose();
+      seaChartTex.dispose();
+      skyTex.dispose();
+      seabedTex.dispose();
+      ocean.animated.reefCaustics?.dispose?.();
       hoverTileObj?.dispose?.();
       selTileObj?.dispose?.();
       pawnMap.forEach((entry) => entry.tile?.dispose?.());

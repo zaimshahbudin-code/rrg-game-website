@@ -9,8 +9,8 @@ import {
   sampleClosedCurve,
 } from './boardData';
 
-function drawSmoothPoly(ctx, points, toCanvas) {
-  const smooth = sampleClosedCurve(points, 5);
+function drawSmoothPoly(ctx, points, toCanvas, subdivisions = 4) {
+  const smooth = sampleClosedCurve(points, subdivisions);
   ctx.beginPath();
   smooth.forEach(([gx, gy], idx) => {
     const { cx, cy } = toCanvas(gx, gy);
@@ -48,46 +48,11 @@ export function createBoardFloorTexture(lang = 'ms', maxAnisotropy = 8) {
     cy: ((BOARD_HALF_SIZE - gy) / span) * SIZE,
   });
 
-  // 1. Deep coastal turquoise-emerald ocean seabed (rich jewel tone matching reference photo)
-  const seaGrad = ctx.createRadialGradient(SIZE * 0.48, SIZE * 0.48, SIZE * 0.12, SIZE * 0.5, SIZE * 0.5, SIZE * 0.72);
-  seaGrad.addColorStop(0, '#109692');
-  seaGrad.addColorStop(0.55, '#086c77');
-  seaGrad.addColorStop(0.85, '#054f5e');
-  seaGrad.addColorStop(1, '#043c4a');
-  ctx.fillStyle = seaGrad;
+  // 1. Warm coastal sand bleed base so bilinear UV filtering along ISLAND_COAST has ZERO dark edge fringe!
+  ctx.fillStyle = '#e5c892';
   ctx.fillRect(0, 0, SIZE, SIZE);
 
-  // Subtle organic water caustics in the ocean floor
-  ctx.save();
-  for (let i = 0; i < 160; i++) {
-    const a = (i * 2.39996) % (Math.PI * 2);
-    const r = SIZE * (0.32 + ((i * 37) % 100) / 340);
-    const x = SIZE * 0.5 + Math.cos(a) * r;
-    const y = SIZE * 0.5 + Math.sin(a) * r;
-    const rad = 18 + (i % 7) * 12;
-    const g = ctx.createRadialGradient(x, y, 2, x, y, rad);
-    g.addColorStop(0, 'rgba(125, 240, 232, 0.14)');
-    g.addColorStop(1, 'rgba(125, 240, 232, 0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(x, y, rad, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-
-  // 2. Shallow luminous turquoise shoal halo hugging the island coastline
-  ctx.save();
-  drawSmoothPoly(ctx, ISLAND_COAST, toCanvas);
-  ctx.lineJoin = 'round';
-  ctx.strokeStyle = 'rgba(130, 235, 224, 0.42)';
-  ctx.lineWidth = cellPx * 1.65;
-  ctx.stroke();
-  ctx.strokeStyle = 'rgba(218, 250, 244, 0.55)';
-  ctx.lineWidth = cellPx * 0.62;
-  ctx.stroke();
-  ctx.restore();
-
-  // 3. Island warm parchment-sand surface (rich toasted golden tan matching reference photo!)
+  // 2. Island warm parchment-sand surface (rich sunlit tropical golden beach sand!)
   ctx.save();
   drawSmoothPoly(ctx, ISLAND_COAST, toCanvas);
   const sandGrad = ctx.createLinearGradient(0, 0, SIZE, SIZE);
@@ -1921,5 +1886,420 @@ export function createKoiPatternTexture(variant = 0) {
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+// Rich crumbly dark tilled garden soil texture with rake furrows & organic loam flecks
+export function createTilledSoilTexture() {
+  const SIZE = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = SIZE;
+  canvas.height = SIZE;
+  const ctx = canvas.getContext('2d');
+  const rand = (n) => (((Math.sin(n * 127.1 + 311.7) * 43758.5453) % 1) + 1) % 1;
+
+  ctx.fillStyle = '#53351d';
+  ctx.fillRect(0, 0, SIZE, SIZE);
+
+  // Subtle horizontal raked garden furrow striations
+  for (let y = 0; y < SIZE; y += 8) {
+    ctx.fillStyle = (y / 8) % 2 === 0 ? 'rgba(34, 20, 9, 0.32)' : 'rgba(116, 80, 48, 0.22)';
+    ctx.fillRect(0, y, SIZE, 4);
+  }
+
+  // Organic crumbly dark loam clods, warm humus specks & tiny mineral pebbles
+  for (let i = 0; i < 2400; i++) {
+    const px = rand(i * 3 + 1) * SIZE;
+    const py = rand(i * 3 + 2) * SIZE;
+    const r = 1.2 + rand(i * 3 + 3) * 2.8;
+    const k = i % 6;
+    if (k === 0 || k === 1) ctx.fillStyle = 'rgba(28, 16, 8, 0.44)';
+    else if (k === 2 || k === 3) ctx.fillStyle = 'rgba(104, 68, 38, 0.34)';
+    else if (k === 4) ctx.fillStyle = 'rgba(148, 108, 68, 0.24)';
+    else ctx.fillStyle = 'rgba(180, 152, 118, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(px, py, r, r * 0.72, rand(i * 5) * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(3, 2);
+  return texture;
+}
+
+// Transparent nautical sea-chart Cartesian grid (-15..15) floating seamlessly over the open coastal ocean!
+// Punches out ISLAND_COAST cleanly so sand uses opaque createBoardFloorTexture and sea uses crisp luminous chart lines.
+export function createSeaChartGridTexture(lang = 'ms', maxAnisotropy = 8) {
+  const SIZE = 2048;
+  const canvas = document.createElement('canvas');
+  canvas.width = SIZE;
+  canvas.height = SIZE;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, SIZE, SIZE);
+
+  const span = BOARD_HALF_SIZE * 2;
+  const toCanvas = (gx, gy) => ({
+    cx: ((gx + BOARD_HALF_SIZE) / span) * SIZE,
+    cy: ((BOARD_HALF_SIZE - gy) / span) * SIZE,
+  });
+
+  // 1. Delicate nautical play-zone boundary frame (-15.42 .. +15.42) — clean maritime chart dashes, NO bulky walls!
+  const bTL = toCanvas(-15.42, 15.42);
+  const bBR = toCanvas(15.42, -15.42);
+  const bW = bBR.cx - bTL.cx;
+  const bH = bBR.cy - bTL.cy;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(224, 249, 255, 0.50)';
+  ctx.lineWidth = 3.2;
+  ctx.setLineDash([18, 12]);
+  ctx.strokeRect(bTL.cx, bTL.cy, bW, bH);
+  ctx.setLineDash([]);
+
+  // Crisp bright maritime L-brackets at the 4 corners of the playable coordinate chart
+  const cLen = 46;
+  ctx.strokeStyle = 'rgba(240, 253, 255, 0.85)';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  [
+    [bTL.cx, bTL.cy, 1, 1],
+    [bBR.cx, bTL.cy, -1, 1],
+    [bTL.cx, bBR.cy, 1, -1],
+    [bBR.cx, bBR.cy, -1, -1],
+  ].forEach(([cx, cy, sx, sy]) => {
+    ctx.beginPath();
+    ctx.moveTo(cx + sx * cLen, cy);
+    ctx.lineTo(cx, cy);
+    ctx.lineTo(cx, cy + sy * cLen);
+    ctx.stroke();
+  });
+  ctx.restore();
+
+  // 2. Delicate diagonal symmetry reference lines (y = x, y = -x) over coastal water
+  ctx.save();
+  ctx.strokeStyle = 'rgba(220, 248, 255, 0.24)';
+  ctx.lineWidth = 2.2;
+  ctx.setLineDash([12, 12]);
+  const d1 = toCanvas(-15, -15);
+  const d2 = toCanvas(15, 15);
+  ctx.beginPath();
+  ctx.moveTo(d1.cx, d1.cy);
+  ctx.lineTo(d2.cx, d2.cy);
+  ctx.stroke();
+  const d3 = toCanvas(-15, 15);
+  const d4 = toCanvas(15, -15);
+  ctx.beginPath();
+  ctx.moveTo(d3.cx, d3.cy);
+  ctx.lineTo(d4.cx, d4.cy);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // 3. Crisp luminous nautical coordinate grid lines (-15..15)
+  ctx.save();
+  const topY = toCanvas(0, BOARD_GRID_MAX + 0.42).cy;
+  const botY = toCanvas(0, BOARD_GRID_MIN - 0.42).cy;
+  const leftX = toCanvas(BOARD_GRID_MIN - 0.42, 0).cx;
+  const rightX = toCanvas(BOARD_GRID_MAX + 0.42, 0).cx;
+
+  for (let i = BOARD_GRID_MIN; i <= BOARD_GRID_MAX; i++) {
+    if (i === 0) continue;
+    const isMajor = i % 5 === 0;
+    const vx = toCanvas(i, 0).cx;
+    const hy = toCanvas(0, i).cy;
+    ctx.strokeStyle = isMajor ? 'rgba(235, 252, 255, 0.54)' : 'rgba(218, 247, 255, 0.30)';
+    ctx.lineWidth = isMajor ? 2.6 : 1.7;
+    ctx.beginPath();
+    ctx.moveTo(vx, topY);
+    ctx.lineTo(vx, botY);
+    ctx.moveTo(leftX, hy);
+    ctx.lineTo(rightX, hy);
+    ctx.stroke();
+  }
+
+  // Crisp integer intersection dots over coastal sea for effortless coordinate clicking
+  ctx.fillStyle = 'rgba(240, 253, 255, 0.64)';
+  for (let gx = BOARD_GRID_MIN; gx <= BOARD_GRID_MAX; gx++) {
+    for (let gy = BOARD_GRID_MIN; gy <= BOARD_GRID_MAX; gy++) {
+      const { cx, cy } = toCanvas(gx, gy);
+      ctx.beginPath();
+      ctx.arc(cx, cy, gx === 0 || gy === 0 ? 3.5 : 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // 4. Bold maritime X and Y axes extending cleanly across coastal sea + arrowheads + haloed numbers!
+  const axisXStart = toCanvas(BOARD_GRID_MIN - 0.42, 0);
+  const axisXEnd = toCanvas(BOARD_GRID_MAX + 0.46, 0);
+  const axisYTop = toCanvas(0, BOARD_GRID_MAX + 0.46);
+  const axisYBot = toCanvas(0, BOARD_GRID_MIN - 0.42);
+
+  ctx.strokeStyle = 'rgba(240, 253, 255, 0.78)';
+  ctx.lineWidth = 7.0;
+  ctx.beginPath();
+  ctx.moveTo(axisXStart.cx, axisXStart.cy);
+  ctx.lineTo(axisXEnd.cx, axisXEnd.cy);
+  ctx.moveTo(axisYTop.cx, axisYTop.cy);
+  ctx.lineTo(axisYBot.cx, axisYBot.cy);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#0c2338';
+  ctx.lineWidth = 3.8;
+  ctx.beginPath();
+  ctx.moveTo(axisXStart.cx, axisXStart.cy);
+  ctx.lineTo(axisXEnd.cx, axisXEnd.cy);
+  ctx.moveTo(axisYTop.cx, axisYTop.cy);
+  ctx.lineTo(axisYBot.cx, axisYBot.cy);
+  ctx.stroke();
+
+  // Crisp arrowheads (+X and +Y)
+  ctx.fillStyle = '#0c2338';
+  ctx.strokeStyle = 'rgba(240, 253, 255, 0.85)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(axisYTop.cx, axisYTop.cy - 10);
+  ctx.lineTo(axisYTop.cx - 8, axisYTop.cy + 8);
+  ctx.lineTo(axisYTop.cx + 8, axisYTop.cy + 8);
+  ctx.closePath();
+  ctx.stroke();
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(axisXEnd.cx + 10, axisXEnd.cy);
+  ctx.lineTo(axisXEnd.cx - 8, axisXEnd.cy - 8);
+  ctx.lineTo(axisXEnd.cx - 8, axisXEnd.cy + 8);
+  ctx.closePath();
+  ctx.stroke();
+  ctx.fill();
+
+  // Crisp axis coordinate labels (-15..15) with bright white-cyan halos for instant readability over water!
+  ctx.font = '800 24px "Inter", system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = BOARD_GRID_MIN; i <= BOARD_GRID_MAX; i++) {
+    if (i === 0) continue;
+    const px = toCanvas(i, 0);
+    ctx.strokeStyle = '#0c2338';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(px.cx, px.cy - 6);
+    ctx.lineTo(px.cx, px.cy + 6);
+    ctx.stroke();
+
+    const labelX = String(i);
+    ctx.lineWidth = 6.0;
+    ctx.strokeStyle = 'rgba(236, 254, 255, 0.94)';
+    ctx.strokeText(labelX, px.cx, px.cy + 21);
+    ctx.fillStyle = '#0c2338';
+    ctx.fillText(labelX, px.cx, px.cy + 21);
+
+    const py = toCanvas(0, i);
+    ctx.strokeStyle = '#0c2338';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(py.cx - 6, py.cy);
+    ctx.lineTo(py.cx + 6, py.cy);
+    ctx.stroke();
+
+    const labelY = String(i);
+    ctx.lineWidth = 6.0;
+    ctx.strokeStyle = 'rgba(236, 254, 255, 0.94)';
+    ctx.strokeText(labelY, py.cx - 24, py.cy);
+    ctx.fillStyle = '#0c2338';
+    ctx.fillText(labelY, py.cx - 24, py.cy);
+  }
+  ctx.restore();
+
+  // 5. Punch out ISLAND_COAST cleanly so ONLY the surrounding open ocean displays the nautical sea-chart overlay!
+  // Uses exact subdivisions = 4 matching islandFloorMesh & oceanHole.
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-out';
+  drawSmoothPoly(ctx, ISLAND_COAST, toCanvas, 4);
+  ctx.fillStyle = '#000000';
+  ctx.fill();
+  ctx.restore();
+
+  // Keep lang referenced cleanly if needed for future localized compass markings
+  void lang;
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = maxAnisotropy;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+// Vast seamless radial South China Sea / tropical coral-reef ocean seabed texture (Radius = 280 world units)
+export function createOpenOceanSeabedTexture(maxAnisotropy = 8) {
+  const SIZE = 1024;
+  const HALF = SIZE * 0.5;
+  const canvas = document.createElement('canvas');
+  canvas.width = SIZE;
+  canvas.height = SIZE;
+  const ctx = canvas.getContext('2d');
+  const rand = (n) => (((Math.sin(n * 127.1 + 311.7) * 43758.5453) % 1) + 1) % 1;
+
+  // 1. Rich natural radial ocean depth bathymetry: luminous coral shoal -> emerald teal -> cobalt sapphire -> misty horizon!
+  const depthGrad = ctx.createRadialGradient(HALF, HALF, 0, HALF, HALF, HALF);
+  depthGrad.addColorStop(0.0, '#6cebe0');   // warm sunlit sandy shallows directly under island
+  depthGrad.addColorStop(0.056, '#28cfc5'); // r ~ 15.7: Maldives crystal turquoise reef halo!
+  depthGrad.addColorStop(0.075, '#12a3aa'); // r ~ 21: coastal Zon Selamat turquoise
+  depthGrad.addColorStop(0.115, '#0b8199'); // r ~ 32: clear emerald-cerulean channel
+  depthGrad.addColorStop(0.185, '#0a6592'); // r ~ 52: sunlit open tropical blue
+  depthGrad.addColorStop(0.32, '#0c5286');  // r ~ 90: deep sapphire ocean
+  depthGrad.addColorStop(0.56, '#1a689b');  // r ~ 157: distant marine horizon blue
+  depthGrad.addColorStop(0.82, '#62add3');  // r ~ 230: atmospheric coastal mist blend
+  depthGrad.addColorStop(1.0, '#b4e3f6');   // r = 280: exact fog match!
+  ctx.fillStyle = depthGrad;
+  ctx.fillRect(0, 0, SIZE, SIZE);
+
+  // 2. Organic shallow coral-reef sandy glow patches hugging the coastline (r = 13..24 world units -> 24..46 px)
+  ctx.save();
+  for (let i = 0; i < 64; i++) {
+    const a = (i / 64) * Math.PI * 2 + rand(i * 3) * 0.25;
+    const radPx = 24 + rand(i * 3 + 1) * 18;
+    const px = HALF + Math.cos(a) * radPx;
+    const py = HALF + Math.sin(a) * radPx;
+    const blobR = 7 + rand(i * 3 + 2) * 11;
+    const g = ctx.createRadialGradient(px, py, 1, px, py, blobR);
+    g.addColorStop(0, i % 3 === 0 ? 'rgba(130, 248, 236, 0.28)' : 'rgba(56, 224, 214, 0.22)');
+    g.addColorStop(1, 'rgba(56, 224, 214, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(px, py, blobR, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 3. Soft painterly deep-ocean sunlit current ribbons across the open sea (r = 28..210)
+  for (let i = 0; i < 90; i++) {
+    const a = rand(i * 7 + 1) * Math.PI * 2;
+    const dist = 48 + rand(i * 7 + 2) * 330;
+    const px = HALF + Math.cos(a) * dist;
+    const py = HALF + Math.sin(a) * dist;
+    const rx = 24 + rand(i * 7 + 3) * 62;
+    const ry = 10 + rand(i * 7 + 4) * 24;
+    const rot = a + Math.PI * 0.5 + (rand(i * 7 + 5) - 0.5) * 0.6;
+    const bright = i % 2 === 0;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(rot);
+    const g = ctx.createRadialGradient(0, 0, 2, 0, 0, rx);
+    g.addColorStop(0, bright ? 'rgba(92, 206, 234, 0.09)' : 'rgba(6, 48, 86, 0.11)');
+    g.addColorStop(1, 'rgba(14, 96, 138, 0)');
+    ctx.fillStyle = g;
+    ctx.scale(1, ry / rx);
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = maxAnisotropy;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+// Sunlit 360-degree seamless tropical sky dome texture with soft horizon mist & dreamy Studio-Ghibli cumulus clouds!
+export function createTropicalSkyTexture() {
+  const W = 1024;
+  const H = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  const rand = (n) => (((Math.sin(n * 91.3 + 217.9) * 43758.5453) % 1) + 1) % 1;
+
+  // Vertical sky dome gradient (y = 0 zenith, y = 0.5 exact horizon matching fog #b4e3f6, y = 1 nadir)
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, H);
+  skyGrad.addColorStop(0.0, '#2d8fd8');   // vivid clear tropical azure zenith
+  skyGrad.addColorStop(0.18, '#53b1ea');  // bright sunlit coastal blue
+  skyGrad.addColorStop(0.35, '#86d0f4');  // warm airy sky blue
+  skyGrad.addColorStop(0.465, '#addff5'); // glowing lower sky mist
+  skyGrad.addColorStop(0.50, '#b4e3f6');  // EXACT horizon fog color (#b4e3f6) -> zero visible seam!
+  skyGrad.addColorStop(0.56, '#7ec2df');  // subtle reflection below horizon
+  skyGrad.addColorStop(1.0, '#0d5488');   // deep sea nadir
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle warm golden tropical sun atmospheric bloom in the NW-W sky (matching keyLight direction!)
+  const sunX = W * 0.34;
+  const sunY = H * 0.33;
+  const sunGlow = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, W * 0.22);
+  sunGlow.addColorStop(0.0, 'rgba(255, 251, 232, 0.72)');
+  sunGlow.addColorStop(0.28, 'rgba(255, 245, 210, 0.30)');
+  sunGlow.addColorStop(0.65, 'rgba(255, 242, 204, 0.08)');
+  sunGlow.addColorStop(1.0, 'rgba(255, 242, 204, 0)');
+  ctx.fillStyle = sunGlow;
+  ctx.fillRect(0, 0, W, H * 0.55);
+
+  // Helper to paint a fluffy sunlit tropical cumulus bank wrapped seamlessly across x = 0 / W
+  const drawCloudBank = (cx, cy, scaleX, scaleY, alpha) => {
+    const puffs = [
+      [-0.46, 0.14, 0.32, 0.32],
+      [-0.22, -0.04, 0.38, 0.42],
+      [0.04, -0.14, 0.44, 0.48],
+      [0.30, 0.02, 0.36, 0.38],
+      [0.52, 0.16, 0.28, 0.28],
+    ];
+    [-W, 0, W].forEach((offsetX) => {
+      const bx = cx + offsetX;
+      if (bx < -scaleX * 2 || bx > W + scaleX * 2) return;
+      // Soft cool-blue shaded cloud belly
+      puffs.forEach(([px, py, rx, ry]) => {
+        const x = bx + px * scaleX;
+        const y = cy + (py + 0.14) * scaleY;
+        const r = Math.max(rx * scaleX, ry * scaleY);
+        const g = ctx.createRadialGradient(x, y, r * 0.1, x, y, r);
+        g.addColorStop(0, `rgba(176, 214, 236, ${alpha * 0.45})`);
+        g.addColorStop(1, 'rgba(176, 214, 236, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.ellipse(x, y, rx * scaleX, ry * scaleY * 0.75, 0, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      // Sunlit warm cream-white top billow
+      puffs.forEach(([px, py, rx, ry]) => {
+        const x = bx + px * scaleX;
+        const y = cy + py * scaleY;
+        const r = Math.max(rx * scaleX, ry * scaleY);
+        const g = ctx.createRadialGradient(x, y - r * 0.16, r * 0.08, x, y, r);
+        g.addColorStop(0, `rgba(255, 253, 248, ${alpha})`);
+        g.addColorStop(0.55, `rgba(246, 252, 255, ${alpha * 0.65})`);
+        g.addColorStop(1, 'rgba(246, 252, 255, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.ellipse(x, y, rx * scaleX, ry * scaleY, 0, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    });
+  };
+
+  // Paint 14 tastefully spaced sunlit tropical cloud banks floating gracefully along the upper horizon!
+  for (let i = 0; i < 14; i++) {
+    const cx = ((i + 0.25 + rand(i * 4 + 1) * 0.5) / 14) * W;
+    const cy = H * (0.375 + rand(i * 4 + 2) * 0.075);
+    const sx = 46 + rand(i * 4 + 3) * 58;
+    const sy = 15 + rand(i * 4 + 4) * 18;
+    const alpha = 0.42 + rand(i * 5) * 0.34;
+    drawCloudBank(cx, cy, sx, sy, alpha);
+  }
+
+  // Soft horizon haze veil so cloud bases dissolve smoothly into the exact fog horizon (#b4e3f6)
+  const hazeGrad = ctx.createLinearGradient(0, H * 0.45, 0, H * 0.515);
+  hazeGrad.addColorStop(0, 'rgba(180, 227, 246, 0)');
+  hazeGrad.addColorStop(0.8, 'rgba(180, 227, 246, 0.92)');
+  hazeGrad.addColorStop(1, 'rgba(180, 227, 246, 1)');
+  ctx.fillStyle = hazeGrad;
+  ctx.fillRect(0, H * 0.45, W, H * 0.07);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.needsUpdate = true;
   return texture;
 }

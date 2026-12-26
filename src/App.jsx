@@ -1,21 +1,27 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createUserWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, updateProfile } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc, getDocs, collection, updateDoc, query, where, orderBy, limit } from 'firebase/firestore';
-import { auth, db, isFirebaseConfigured, saveQuizScore, saveGameRecord, subscribeToAuth } from './firebase';
+import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { auth, db, isFirebaseConfigured, saveGameRecord, subscribeToAuth } from './firebase';
 import AdminDashboard from './AdminDashboard';
 import RRGTabletopBoard from './rrg3d/RRGTabletopBoard';
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import IsometriQuizStudio from './kuiz/IsometriQuizStudio';
+import IsometriNotaStudio from './nota/IsometriNotaStudio';
 import {
-  BookOpen, CheckCircle, Maximize, MousePointerClick, Activity,
+  QUICK_SHAPE_CHIPS,
+  buildSmoothClosedSvgPath,
+  getOutwardLabelOffset,
+  getCuratedShapeById,
+  getLocalFallbackShape,
+  generateShapeWithGeminiAI,
+} from './makmal/shapeStudioAI';
+import {
+  BookOpen,
   Move, FlipHorizontal, RotateCw, CheckCircle2, XCircle, Trophy,
   ArrowRight, RefreshCw, HelpCircle, Calculator, Infinity as InfinityIcon,
   Shapes, Wand2, AlertCircle, Triangle, Square, Trash2, ChevronDown,
   PlayCircle, Loader2, Grid, ZoomIn, ZoomOut, Home, TrendingUp, Info, Languages,
   LogIn, ShieldCheck, UserRound, KeyRound, LogOut
 } from 'lucide-react';
-
-const TUTORIAL_STEP_IDLE_CLASS = 'bg-slate-100 text-slate-700 hover:bg-slate-200';
-const TUTORIAL_STEP_ACTIVE_GRADIENT_CLASS = 'bg-gradient-to-r from-sky-600 via-cyan-500 to-emerald-500 text-white font-bold shadow-md';
 
 const VectorCol = ({ x, y, className = "", color = "text-purple-700", bg = "bg-purple-50", border = "border-purple-200", showPlus = false }) => {
   const formatVal = (v) => {
@@ -36,679 +42,12 @@ const VectorCol = ({ x, y, className = "", color = "text-purple-700", bg = "bg-p
   );
 };
 
-const NOTE_LAYOUT_THEMES = {
-  ocean: {
-    key: 'ocean',
-    label: { en: 'Ocean', ms: 'Laut' },
-    swatch: 'from-sky-500 to-cyan-400',
-    buttonIdle: 'border-sky-100 bg-white text-slate-700 hover:border-sky-200 hover:bg-sky-50',
-    buttonActive: 'border-sky-300 bg-sky-50 text-sky-800 shadow-sm',
-    sectionRule: 'border-sky-100',
-    sectionBadge: 'bg-gradient-to-r from-sky-500 to-cyan-500 text-white shadow-sm',
-    matrixChip: 'border-sky-300 bg-gradient-to-b from-white to-sky-100 text-sky-900',
-    infoPanel: 'bg-gradient-to-r from-sky-50 to-cyan-50',
-    infoTitle: 'text-sky-900',
-    infoText: 'text-sky-800',
-    animationCard: 'bg-gradient-to-br from-white via-sky-50 to-cyan-100 border-sky-200',
-    animationLabel: 'text-sky-600',
-    stepperWrap: 'bg-gradient-to-br from-white via-sky-50 to-cyan-50 border-sky-100',
-    stepperTitle: 'text-sky-800',
-    stepActive: TUTORIAL_STEP_ACTIVE_GRADIENT_CLASS,
-    svg: {
-      primary: '#2563eb',
-      primarySoft: 'rgba(37, 99, 235, 0.28)',
-      primaryDark: '#1d4ed8',
-      secondary: '#0ea5e9',
-      secondaryDark: '#0369a1',
-      accent: '#f59e0b',
-      accentDark: '#d97706',
-      danger: '#ef4444',
-      dangerDark: '#b91c1c',
-      mirror: '#0891b2',
-      mirrorDark: '#0f766e',
-      light: '#e0f2fe',
-      contrast: '#0f172a',
-    },
-  },
-  mint: {
-    key: 'mint',
-    label: { en: 'Mint', ms: 'Pudina' },
-    swatch: 'from-emerald-500 to-teal-400',
-    buttonIdle: 'border-emerald-100 bg-white text-slate-700 hover:border-emerald-200 hover:bg-emerald-50',
-    buttonActive: 'border-emerald-300 bg-emerald-50 text-emerald-800 shadow-sm',
-    sectionRule: 'border-emerald-100',
-    sectionBadge: 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-sm',
-    matrixChip: 'border-emerald-300 bg-gradient-to-b from-white to-emerald-100 text-emerald-900',
-    infoPanel: 'bg-gradient-to-r from-emerald-50 to-teal-50',
-    infoTitle: 'text-emerald-900',
-    infoText: 'text-emerald-800',
-    animationCard: 'bg-gradient-to-br from-white via-emerald-50 to-teal-100 border-emerald-200',
-    animationLabel: 'text-emerald-600',
-    stepperWrap: 'bg-gradient-to-br from-white via-emerald-50 to-teal-50 border-emerald-100',
-    stepperTitle: 'text-emerald-800',
-    stepActive: TUTORIAL_STEP_ACTIVE_GRADIENT_CLASS,
-    svg: {
-      primary: '#059669',
-      primarySoft: 'rgba(5, 150, 105, 0.28)',
-      primaryDark: '#047857',
-      secondary: '#14b8a6',
-      secondaryDark: '#0f766e',
-      accent: '#f59e0b',
-      accentDark: '#d97706',
-      danger: '#ef4444',
-      dangerDark: '#b91c1c',
-      mirror: '#10b981',
-      mirrorDark: '#047857',
-      light: '#ccfbf1',
-      contrast: '#052e2b',
-    },
-  },
-  sunset: {
-    key: 'sunset',
-    label: { en: 'Sunset', ms: 'Senja' },
-    swatch: 'from-orange-500 to-rose-400',
-    buttonIdle: 'border-orange-100 bg-white text-slate-700 hover:border-orange-200 hover:bg-orange-50',
-    buttonActive: 'border-orange-300 bg-orange-50 text-orange-800 shadow-sm',
-    sectionRule: 'border-orange-100',
-    sectionBadge: 'bg-gradient-to-r from-orange-500 to-rose-500 text-white shadow-sm',
-    matrixChip: 'border-orange-300 bg-gradient-to-b from-white to-orange-100 text-orange-900',
-    infoPanel: 'bg-gradient-to-r from-orange-50 to-rose-50',
-    infoTitle: 'text-orange-900',
-    infoText: 'text-orange-800',
-    animationCard: 'bg-gradient-to-br from-white via-orange-50 to-rose-100 border-orange-200',
-    animationLabel: 'text-orange-600',
-    stepperWrap: 'bg-gradient-to-br from-white via-orange-50 to-rose-50 border-orange-100',
-    stepperTitle: 'text-orange-800',
-    stepActive: TUTORIAL_STEP_ACTIVE_GRADIENT_CLASS,
-    svg: {
-      primary: '#f97316',
-      primarySoft: 'rgba(249, 115, 22, 0.28)',
-      primaryDark: '#c2410c',
-      secondary: '#fb7185',
-      secondaryDark: '#e11d48',
-      accent: '#facc15',
-      accentDark: '#ca8a04',
-      danger: '#e11d48',
-      dangerDark: '#be123c',
-      mirror: '#fb7185',
-      mirrorDark: '#be123c',
-      light: '#ffedd5',
-      contrast: '#431407',
-    },
-  },
-  royal: {
-    key: 'royal',
-    label: { en: 'Royal', ms: 'Diraja' },
-    swatch: 'from-violet-500 to-indigo-500',
-    buttonIdle: 'border-violet-100 bg-white text-slate-700 hover:border-violet-200 hover:bg-violet-50',
-    buttonActive: 'border-violet-300 bg-violet-50 text-violet-800 shadow-sm',
-    sectionRule: 'border-violet-100',
-    sectionBadge: 'bg-gradient-to-r from-violet-500 to-indigo-500 text-white shadow-sm',
-    matrixChip: 'border-violet-300 bg-gradient-to-b from-white to-violet-100 text-violet-900',
-    infoPanel: 'bg-gradient-to-r from-violet-50 to-indigo-50',
-    infoTitle: 'text-violet-900',
-    infoText: 'text-violet-800',
-    animationCard: 'bg-gradient-to-br from-white via-violet-50 to-indigo-100 border-violet-200',
-    animationLabel: 'text-violet-600',
-    stepperWrap: 'bg-gradient-to-br from-white via-violet-50 to-indigo-50 border-violet-100',
-    stepperTitle: 'text-violet-800',
-    stepActive: TUTORIAL_STEP_ACTIVE_GRADIENT_CLASS,
-    svg: {
-      primary: '#7c3aed',
-      primarySoft: 'rgba(124, 58, 237, 0.28)',
-      primaryDark: '#5b21b6',
-      secondary: '#6366f1',
-      secondaryDark: '#4338ca',
-      accent: '#f59e0b',
-      accentDark: '#d97706',
-      danger: '#ef4444',
-      dangerDark: '#b91c1c',
-      mirror: '#8b5cf6',
-      mirrorDark: '#6d28d9',
-      light: '#ede9fe',
-      contrast: '#312e81',
-    },
-  },
-};
-
-const DEFAULT_NOTE_LAYOUT_THEME = NOTE_LAYOUT_THEMES.ocean;
-
 // =====================================================================
-// 1. KOMPONEN NOTA & STEPPER (SEKSYEN 1)
+// 1. KOMPONEN NOTA STUDIO INTERAKTIF (SEKSYEN 1 -> src/nota/IsometriNotaStudio.jsx)
 // =====================================================================
-
-const TranslasiStepper = ({ lang, theme = DEFAULT_NOTE_LAYOUT_THEME }) => {
-  const [step, setStep] = useState(1);
-  const palette = theme || DEFAULT_NOTE_LAYOUT_THEME;
-  return (
-    <div className={`border-2 rounded-xl p-4 md:p-6 mt-6 shadow-inner ${palette.stepperWrap}`}>
-      <h3 className={`font-bold mb-4 flex items-center gap-2 ${palette.stepperTitle}`}>
-        <MousePointerClick size={18} /> {lang === 'en' ? 'Tutorial: How to Draw the Image After a Translation' : 'Tutorial: Cara Melukis Imej Translasi'}
-      </h3>
-      <div className="flex flex-col md:flex-row gap-6 items-center">
-        <div className="flex-1 space-y-3 w-full">
-          <div className="bg-white p-4 rounded-lg shadow-sm border border-slate-200">
-            <p className="text-sm font-semibold text-slate-600 mb-3">{lang === 'en' ? 'Click the steps below:' : 'Tekan langkah di bawah:'}</p>
-            <div className="flex flex-col gap-2">
-              <button onClick={() => setStep(1)} className={`text-left px-4 py-2 text-sm rounded-md transition-all ${step === 1 ? palette.stepActive : TUTORIAL_STEP_IDLE_CLASS}`}>
-                1. {lang === 'en' ? 'Choose a reference vertex (Example: Point A).' : 'Pilih satu bucu rujukan (Contoh: Titik A).'}
-              </button>
-              <button onClick={() => setStep(2)} className={`text-left px-4 py-2 text-sm rounded-md transition-all ${step === 2 ? palette.stepActive : TUTORIAL_STEP_IDLE_CLASS}`}>
-                2. {lang === 'en' ? 'Move along the x-axis (e.g., 4 units to the right).' : 'Gerak paksi-x (contoh: ke kanan 4 petak).'}
-              </button>
-              <button onClick={() => setStep(3)} className={`text-left px-4 py-2 text-sm rounded-md transition-all ${step === 3 ? palette.stepActive : TUTORIAL_STEP_IDLE_CLASS}`}>
-                3. {lang === 'en' ? "Move along the y-axis (e.g., 3 units down). Mark A'." : "Gerak paksi-y (contoh: ke bawah 3 petak). Tandakan A'."}
-              </button>
-              <button onClick={() => setStep(4)} className={`text-left px-4 py-2 text-sm rounded-md transition-all ${step === 4 ? palette.stepActive : TUTORIAL_STEP_IDLE_CLASS}`}>
-                4. {lang === 'en' ? 'Repeat for the other vertices and complete the image.' : 'Ulang langkah untuk bucu lain & lengkapkan imej.'}
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div className="w-[250px] h-[250px] shrink-0 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex items-center justify-center">
-          <svg width="250" height="250" viewBox="0 0 100 100">
-            <pattern id="gridT" width="10" height="10" patternUnits="userSpaceOnUse">
-              <path d="M 10 0 L 0 0 0 10" fill="none" stroke="#e2e8f0" strokeWidth="0.5"/>
-            </pattern>
-            <rect width="100" height="100" fill="url(#gridT)" />
-            <circle cx="20" cy="40" r="2" fill={palette.svg.primaryDark} />
-            <text x="13" y="38" fontSize="6" fill={palette.svg.primaryDark} fontWeight="bold">A</text>
-            <polygon points="20,40 40,40 20,60" fill={palette.svg.primarySoft} stroke={palette.svg.primaryDark} strokeWidth="1" />
-
-            {step >= 1 && <circle cx="20" cy="40" r="4" fill="none" stroke={palette.svg.accent} strokeWidth="1.5" className="animate-pulse" />}
-            {step >= 2 && (
-              <g>
-                <path d="M 20 40 L 60 40" fill="none" stroke={palette.svg.secondary} strokeWidth="1.5" strokeDasharray="3,2" markerEnd="url(#arrowH)" />
-                <text x="32" y="38" fontSize="4" fill={palette.svg.secondaryDark} fontWeight="bold">{lang === 'en' ? '+4 x-axis' : '+4 paksi-x'}</text>
-              </g>
-            )}
-            {step >= 3 && (
-              <g>
-                <path d="M 60 40 L 60 70" fill="none" stroke={palette.svg.danger} strokeWidth="1.5" strokeDasharray="3,2" markerEnd="url(#arrowV)" />
-                <text x="62" y="55" fontSize="4" fill={palette.svg.dangerDark} fontWeight="bold">{lang === 'en' ? '-3 y-axis' : '-3 paksi-y'}</text>
-                <circle cx="60" cy="70" r="2" fill={palette.svg.dangerDark} />
-                <text x="63" y="73" fontSize="6" fill={palette.svg.dangerDark} fontWeight="bold">A'</text>
-              </g>
-            )}
-            {step >= 4 && (
-              <g>
-                <polygon points="60,70 80,70 60,90" fill="rgba(239, 68, 68, 0.28)" stroke={palette.svg.dangerDark} strokeWidth="1" strokeDasharray="2,1" />
-                <path d="M 40 40 L 80 70" fill="none" stroke="#94a3b8" strokeWidth="0.5" strokeDasharray="2,2" />
-                <path d="M 20 60 L 60 90" fill="none" stroke="#94a3b8" strokeWidth="0.5" strokeDasharray="2,2" />
-              </g>
-            )}
-
-            <defs>
-              <marker id="arrowH" markerWidth="4" markerHeight="4" refX="2" refY="2" orient="auto"><polygon points="0,0 4,2 0,4" fill={palette.svg.secondary} /></marker>
-              <marker id="arrowV" markerWidth="4" markerHeight="4" refX="2" refY="2" orient="auto"><polygon points="0,0 4,2 0,4" fill={palette.svg.danger} /></marker>
-            </defs>
-          </svg>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-const PantulanStepper = ({ lang, theme = DEFAULT_NOTE_LAYOUT_THEME }) => {
-  const [step, setStep] = useState(1);
-  const palette = theme || DEFAULT_NOTE_LAYOUT_THEME;
-  return (
-    <div className={`border-2 rounded-xl p-4 md:p-6 mt-6 shadow-inner ${palette.stepperWrap}`}>
-      <h3 className={`font-bold mb-4 flex items-center gap-2 ${palette.stepperTitle}`}>
-        <MousePointerClick size={18} /> {lang === 'en' ? 'Tutorial: How to Draw the Image After a Reflection' : 'Tutorial: Cara Melukis Imej Pantulan'}
-      </h3>
-      <div className="flex flex-col md:flex-row gap-6 items-center">
-        <div className="flex-1 space-y-3 w-full">
-          <div className="bg-white p-4 rounded-lg shadow-sm border border-slate-200">
-            <p className="text-sm font-semibold text-slate-600 mb-3">{lang === 'en' ? 'Click the steps below:' : 'Tekan langkah di bawah:'}</p>
-            <div className="flex flex-col gap-2">
-              <button onClick={() => setStep(1)} className={`text-left px-4 py-2 text-sm rounded-md transition-all ${step === 1 ? palette.stepActive : TUTORIAL_STEP_IDLE_CLASS}`}>
-                1. {lang === 'en' ? 'Identify the reflection axis (Mirror Line).' : 'Kenal pasti paksi pantulan (Garis Cermin).'}
-              </button>
-              <button onClick={() => setStep(2)} className={`text-left px-4 py-2 text-sm rounded-md transition-all ${step === 2 ? palette.stepActive : TUTORIAL_STEP_IDLE_CLASS}`}>
-                2. {lang === 'en' ? 'Draw a perpendicular line from vertex (A) to the mirror.' : 'Lukis garis serenjang dari bucu (A) ke cermin.'}
-              </button>
-              <button onClick={() => setStep(3)} className={`text-left px-4 py-2 text-sm rounded-md transition-all ${step === 3 ? palette.stepActive : TUTORIAL_STEP_IDLE_CLASS}`}>
-                3. {lang === 'en' ? "Measure the same distance to the other side. Mark (A')." : "Ukur jarak yang sama ke sebelah sana. Tandakan (A')."}
-              </button>
-              <button onClick={() => setStep(4)} className={`text-left px-4 py-2 text-sm rounded-md transition-all ${step === 4 ? palette.stepActive : TUTORIAL_STEP_IDLE_CLASS}`}>
-                4. {lang === 'en' ? 'Repeat for other points and draw the final shape.' : 'Ulang untuk titik lain dan lukis bentuk akhir.'}
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div className="w-[250px] h-[250px] shrink-0 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex items-center justify-center">
-          <svg width="250" height="250" viewBox="0 0 100 100">
-            <pattern id="gridP" width="10" height="10" patternUnits="userSpaceOnUse">
-              <path d="M 10 0 L 0 0 0 10" fill="none" stroke="#e2e8f0" strokeWidth="0.5"/>
-            </pattern>
-            <rect width="100" height="100" fill="url(#gridP)" />
-
-            <polygon points="20,30 40,30 20,60" fill={palette.svg.primarySoft} stroke={palette.svg.primaryDark} strokeWidth="1" />
-            <circle cx="40" cy="30" r="2" fill={palette.svg.primaryDark} />
-            <text x="35" y="27" fontSize="6" fill={palette.svg.primaryDark} fontWeight="bold">A</text>
-
-            {step >= 1 && (
-              <g>
-                <line x1="60" y1="10" x2="60" y2="90" stroke={palette.svg.accent} strokeWidth="2" strokeDasharray="4,2" />
-                <text x="62" y="15" fontSize="4" fill={palette.svg.accentDark} fontWeight="bold">{lang === 'en' ? 'Mirror' : 'Cermin'}</text>
-              </g>
-            )}
-            {step >= 2 && (
-              <g>
-                <line x1="40" y1="30" x2="60" y2="30" stroke={palette.svg.secondary} strokeWidth="1.5" strokeDasharray="2,2" />
-                <text x="43" y="27" fontSize="4" fill={palette.svg.secondaryDark} fontWeight="bold">{lang === 'en' ? '2 units' : '2 unit'}</text>
-                <rect x="58" y="30" width="2" height="2" fill="none" stroke={palette.svg.secondaryDark} strokeWidth="0.5" />
-              </g>
-            )}
-            {step >= 3 && (
-              <g>
-                <line x1="60" y1="30" x2="80" y2="30" stroke={palette.svg.danger} strokeWidth="1.5" strokeDasharray="2,2" />
-                <text x="65" y="27" fontSize="4" fill={palette.svg.danger} fontWeight="bold">{lang === 'en' ? '2 units' : '2 unit'}</text>
-                <circle cx="80" cy="30" r="2" fill={palette.svg.dangerDark} />
-                <text x="82" y="27" fontSize="6" fill={palette.svg.dangerDark} fontWeight="bold">A'</text>
-              </g>
-            )}
-            {step >= 4 && (
-              <g>
-                <polygon points="100,30 80,30 100,60" fill="rgba(239, 68, 68, 0.28)" stroke={palette.svg.dangerDark} strokeWidth="1" strokeDasharray="2,1" />
-                <line x1="20" y1="30" x2="100" y2="30" stroke="#94a3b8" strokeWidth="0.5" strokeDasharray="2,2" />
-                <line x1="20" y1="60" x2="100" y2="60" stroke="#94a3b8" strokeWidth="0.5" strokeDasharray="2,2" />
-              </g>
-            )}
-          </svg>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-const PutaranStepper = ({ lang }) => {
-  const [step, setStep] = useState(1);
-  return (
-    <div className="bg-slate-50 border-2 border-purple-100 rounded-xl p-4 md:p-6 mt-6 shadow-inner">
-      <h3 className="font-bold text-purple-800 mb-4 flex items-center gap-2">
-        <MousePointerClick size={18} /> {lang === 'en' ? 'Tutorial: How to Draw the Image After a Rotation (90° Clockwise)' : 'Tutorial: Cara Melukis Imej Putaran (90° Ikut Jam)'}
-      </h3>
-      <div className="flex flex-col md:flex-row gap-6 items-center">
-        <div className="flex-1 space-y-3 w-full">
-          <div className="bg-white p-4 rounded-lg shadow-sm border border-slate-200">
-            <p className="text-sm font-semibold text-slate-600 mb-3">{lang === 'en' ? 'Click the steps below:' : 'Tekan langkah di bawah:'}</p>
-            <div className="flex flex-col gap-2">
-              <button onClick={() => setStep(1)} className={`text-left px-4 py-2 text-sm rounded-md transition-all ${step === 1 ? TUTORIAL_STEP_ACTIVE_GRADIENT_CLASS : TUTORIAL_STEP_IDLE_CLASS}`}>
-                1. {lang === 'en' ? 'Draw a straight line from vertex (A) to the Center of Rotation.' : 'Sambung garis lurus dari bucu (A) ke Pusat Putaran.'}
-              </button>
-              <button onClick={() => setStep(2)} className={`text-left px-4 py-2 text-sm rounded-md transition-all ${step === 2 ? TUTORIAL_STEP_ACTIVE_GRADIENT_CLASS : TUTORIAL_STEP_IDLE_CLASS}`}>
-                2. {lang === 'en' ? 'Measure 90° clockwise from that line.' : 'Ukur 90° ikut arah jam dari garisan tersebut.'}
-              </button>
-              <button onClick={() => setStep(3)} className={`text-left px-4 py-2 text-sm rounded-md transition-all ${step === 3 ? TUTORIAL_STEP_ACTIVE_GRADIENT_CLASS : TUTORIAL_STEP_IDLE_CLASS}`}>
-                3. {lang === 'en' ? "Transfer the line at the same distance. Mark (A')." : "Pindah garisan pada jarak yang sama. Tandakan (A')."}
-              </button>
-              <button onClick={() => setStep(4)} className={`text-left px-4 py-2 text-sm rounded-md transition-all ${step === 4 ? TUTORIAL_STEP_ACTIVE_GRADIENT_CLASS : TUTORIAL_STEP_IDLE_CLASS}`}>
-                4. {lang === 'en' ? 'Repeat for other points & draw the final image.' : 'Ulang untuk titik lain & lukis imej akhir.'}
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div className="w-[250px] h-[250px] shrink-0 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex items-center justify-center">
-          <svg width="250" height="250" viewBox="0 0 100 100">
-            <pattern id="gridR" width="10" height="10" patternUnits="userSpaceOnUse">
-              <path d="M 10 0 L 0 0 0 10" fill="none" stroke="#e2e8f0" strokeWidth="0.5"/>
-            </pattern>
-            <rect width="100" height="100" fill="url(#gridR)" />
-
-            <polygon points="20,20 40,20 20,40" fill="rgba(59, 130, 246, 0.4)" stroke="#1e40af" strokeWidth="1.2" />
-            <circle cx="40" cy="20" r="2" fill="#1e40af" />
-            <text x="42" y="18" fontSize="6" fill="#1e40af" fontWeight="bold">A</text>
-            <circle cx="20" cy="20" r="1.5" fill="#1e40af" />
-            <text x="13" y="18" fontSize="5" fill="#1e40af" fontWeight="bold">B</text>
-            <circle cx="20" cy="40" r="1.5" fill="#1e40af" />
-            <text x="13" y="44" fontSize="5" fill="#1e40af" fontWeight="bold">C</text>
-
-            {step >= 1 && (
-              <g>
-                <circle cx="40" cy="60" r="3" fill="#000" />
-                <text x="43" y="66" fontSize="4.5" fontWeight="bold">{lang === 'en' ? 'Center' : 'Pusat'}</text>
-                <line x1="40" y1="20" x2="40" y2="60" stroke="#f59e0b" strokeWidth="1.8" strokeDasharray="3,2" />
-              </g>
-            )}
-            {step >= 2 && (
-              <g>
-                <path d="M 40 30 A 30 30 0 0 1 70 60" fill="none" stroke="#8b5cf6" strokeWidth="1.8" markerEnd="url(#arrowArc)" />
-                <text x="50" y="45" fontSize="4.5" fill="#7c3aed" fontWeight="bold">90°</text>
-                <rect x="40" y="55" width="5" height="5" fill="none" stroke="#8b5cf6" strokeWidth="0.8" />
-              </g>
-            )}
-            {step >= 3 && (
-              <g>
-                <line x1="40" y1="60" x2="80" y2="60" stroke="#ef4444" strokeWidth="1.8" strokeDasharray="3,2" />
-                <circle cx="80" cy="60" r="2.5" fill="#b91c1c" />
-                <text x="83" y="65" fontSize="6" fill="#b91c1c" fontWeight="bold">A'</text>
-              </g>
-            )}
-            {step >= 4 && (
-              <g>
-                {/* Garisan panduan putaran 90° tepat untuk bucu B(20,20) ke B'(80,40) */}
-                <line x1="20" y1="20" x2="40" y2="60" stroke="#94a3b8" strokeWidth="0.8" strokeDasharray="2,2" />
-                <line x1="40" y1="60" x2="80" y2="40" stroke="#94a3b8" strokeWidth="0.8" strokeDasharray="2,2" />
-
-                {/* Imej Segi Tiga Tepat Hasil Putaran 90° Ikut Jam: A'(80,60), B'(80,40), C'(60,40) */}
-                <polygon points="80,60 80,40 60,40" fill="rgba(239, 68, 68, 0.4)" stroke="#b91c1c" strokeWidth="1.2" strokeDasharray="2,1" />
-
-                {/* Bucu-bucu Imej */}
-                <circle cx="80" cy="40" r="1.5" fill="#b91c1c" />
-                <text x="83" y="38" fontSize="5" fill="#b91c1c" fontWeight="bold">B'</text>
-                <circle cx="60" cy="40" r="1.5" fill="#b91c1c" />
-                <text x="54" y="38" fontSize="5" fill="#b91c1c" fontWeight="bold">C'</text>
-              </g>
-            )}
-            <defs>
-              <marker id="arrowArc" markerWidth="4" markerHeight="4" refX="2" refY="2" orient="auto"><polygon points="0,0 4,2 0,4" fill="#8b5cf6" /></marker>
-            </defs>
-          </svg>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-const SectionNota = ({ lang }) => {
-  const [layoutThemeKey, setLayoutThemeKey] = useState('ocean');
-  const layoutTheme = NOTE_LAYOUT_THEMES[layoutThemeKey] || DEFAULT_NOTE_LAYOUT_THEME;
-  return (
-    <div className="w-full max-w-7xl mx-auto space-y-8 lg:space-y-10">
-      {/* 11.1 Transformasi */}
-      <section className="bg-white rounded-2xl shadow-sm border border-slate-200 p-8">
-        <h2 className="text-2xl font-bold text-slate-900 border-b-2 border-blue-100 pb-3 mb-6 flex items-center gap-2">
-          <span className="bg-blue-100 text-blue-700 px-3 py-1 rounded-lg text-lg">11.1</span> 
-          {lang === 'en' ? 'Introduction to Transformations' : 'Pengenalan Transformasi'}
-        </h2>
-        <div className="grid xl:grid-cols-[minmax(0,1.45fr)_minmax(320px,0.95fr)] gap-8 items-start">
-          <div className="prose prose-slate max-w-none">
-            <p className="text-lg leading-relaxed text-slate-700">
-              {lang === 'en' ? (
-                <><strong>Transformation</strong> is a movement that changes the position, orientation, or size of an object to produce an image. The original object is called the <strong>Object</strong>, while the resulting shape is called the <strong>Image</strong>.</>
-              ) : (
-                <><strong>Transformasi</strong> ialah suatu pergerakan yang mengubah kedudukan, orientasi atau saiz suatu objek untuk menghasilkan imej. Objek asal dipanggil <strong>Objek</strong>, manakala bentuk yang terhasil dipanggil <strong>Imej</strong>.</>
-              )}
-            </p>
-            <div className="mt-6 rounded-xl border border-cyan-100 bg-cyan-50/70 p-5">
-              <h4 className="font-bold text-cyan-900 mb-2">{lang === 'en' ? 'Quick understanding' : 'Fahami dengan cepat'}</h4>
-              <p className="text-sm leading-7 text-cyan-900/80">
-                {lang === 'en'
-                  ? 'When an object moves, flips, or turns without being redrawn from scratch, we compare the original object with its image. This comparison helps us identify the transformation involved.'
-                  : 'Apabila suatu objek digerakkan, dipantulkan atau diputarkan tanpa dilukis semula dari awal, kita membandingkan objek asal dengan imej yang terhasil. Perbandingan ini membantu kita mengenal pasti jenis transformasi yang berlaku.'}
-              </p>
-            </div>
-          </div>
-          <div className="grid sm:grid-cols-2 xl:grid-cols-1 gap-6">
-            <div className="bg-green-50 border border-green-200 p-5 rounded-xl">
-              <h4 className="font-bold text-green-800 mb-2">{lang === 'en' ? 'Congruence' : 'Kekongruenan'}</h4>
-              <p className="text-sm text-green-700">
-                {lang === 'en' ? 'Two figures are congruent if they have the same shape and size, regardless of their position or orientation.' : 'Dua rajah adalah kongruen jika ia mempunyai bentuk dan saiz yang sama, tanpa mengira kedudukan atau orientasinya.'}
-              </p>
-            </div>
-            <div className="bg-orange-50 border border-orange-200 p-5 rounded-xl">
-              <h4 className="font-bold text-orange-800 mb-2">{lang === 'en' ? 'Similarity' : 'Keserupaan'}</h4>
-              <p className="text-sm text-orange-700">
-                {lang === 'en' ? 'Two figures are similar if they have the same shape but different sizes.' : 'Dua rajah adalah serupa jika ia mempunyai bentuk yang sama tetapi saiz yang berbeza.'}
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-
-      {/* 11.2 Translasi */}
-      <section className="bg-white rounded-2xl shadow-sm border border-slate-200 p-8">
-        <h2 className={`text-2xl font-bold text-slate-900 border-b-2 pb-3 mb-6 flex items-center gap-2 ${layoutTheme.sectionRule}`}>
-          <span className={`px-3 py-1 rounded-lg text-lg ${layoutTheme.sectionBadge}`}>11.2</span> 
-          {lang === 'en' ? 'Geometric Translation' : 'Translasi'}
-        </h2>
-        
-        <div className="flex flex-col md:flex-row gap-8 items-center mb-6">
-          <div className="flex-1 space-y-4">
-            <p className="text-slate-700 leading-relaxed">
-              {lang === 'en' ? (
-                <><strong>Geometric translation</strong> moves every point on a plane in the same direction and by the same distance. The object <em>slides</em> without turning, and its size remains the same.</>
-              ) : (
-                <><strong>Translasi</strong> ialah pemindahan semua titik pada suatu satah mengikut arah dan jarak yang sama. Objek <em>melongsor</em> tanpa dipusingkan dan saiznya kekal.</>
-              )}
-            </p>
-            <div className={`p-4 rounded-lg inline-block ${layoutTheme.infoPanel}`}>
-              <h4 className={`font-bold mb-2 ${layoutTheme.infoTitle}`}>{lang === 'en' ? 'Vector of Translation' : 'Vektor Translasi'}</h4>
-              <div className={`text-sm mb-2 flex items-center gap-2 ${layoutTheme.infoText}`}>
-                {lang === 'en' ? 'Written as' : 'Ditulis dalam bentuk'}
-                <span className={`flex flex-col items-center border-l-2 border-r-2 px-1.5 rounded-sm leading-tight ${layoutTheme.matrixChip}`}>
-                  <span>a</span><span>b</span>
-                </span>
-              </div>
-              <ul className={`list-disc pl-5 text-sm space-y-1 ${layoutTheme.infoText}`}>
-                <li><strong>a:</strong> {lang === 'en' ? 'Right (+) or left (-) along the x-axis.' : 'Kanan (+) atau Kiri (-) paksi-x.'}</li>
-                <li><strong>b:</strong> {lang === 'en' ? 'Up (+) or down (-) along the y-axis.' : 'Atas (+) atau Bawah (-) paksi-y.'}</li>
-              </ul>
-            </div>
-          </div>
-          
-          <div className={`w-64 h-64 shrink-0 rounded-xl border-2 flex flex-col items-center justify-center relative overflow-hidden shadow-inner ${layoutTheme.animationCard}`}>
-            <div className={`absolute top-2 left-2 flex items-center gap-1 text-xs font-bold bg-white/70 px-2 py-1 rounded-md ${layoutTheme.animationLabel}`}><Activity size={12}/> {lang === 'en' ? 'Concept Animation' : 'Animasi Konsep'}</div>
-            <svg width="200" height="200" viewBox="0 0 100 100">
-              <pattern id="grid" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M 10 0 L 0 0 0 10" fill="none" stroke="#cbd5e1" strokeWidth="0.5"/></pattern>
-              <rect width="100" height="100" fill="url(#grid)" />
-              <defs>
-                <linearGradient id="gradKereta" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stopColor={layoutTheme.svg.secondary} /><stop offset="100%" stopColor={layoutTheme.svg.primary} /></linearGradient>
-                <marker id="arrowRightT" markerWidth="5" markerHeight="5" refX="3" refY="2.5" orient="auto"><polygon points="0,0.5 4,2.5 0,4.5" fill={layoutTheme.svg.accent} /></marker>
-                <marker id="arrowUpT" markerWidth="5" markerHeight="5" refX="3" refY="2.5" orient="auto"><polygon points="0,0.5 4,2.5 0,4.5" fill={layoutTheme.svg.secondary} /></marker>
-              </defs>
-
-              {/* Garisan Panduan Translasi: Kanan dahulu, kemudian Atas */}
-              <path d="M 25 60 L 61 60" fill="none" stroke={layoutTheme.svg.accent} strokeWidth="1.8" strokeDasharray="3,2" markerEnd="url(#arrowRightT)" />
-              <path d="M 65 60 L 65 34" fill="none" stroke={layoutTheme.svg.secondary} strokeWidth="1.8" strokeDasharray="3,2" markerEnd="url(#arrowUpT)" />
-              <circle cx="65" cy="60" r="1.2" fill={layoutTheme.svg.accent} />
-              <path d="M 61 60 L 61 56 L 65 56" fill="none" stroke="#94a3b8" strokeWidth="0.7" />
-
-              {/* Label Langkah Translasi */}
-              <text x="44" y="66" fontSize="4.5" fontWeight="bold" fill={layoutTheme.svg.accentDark || '#d97706'} textAnchor="middle">
-                {lang === 'en' ? '+4 Right' : '+4 Kanan'}
-              </text>
-              <text x="68" y="48" fontSize="4.5" fontWeight="bold" fill={layoutTheme.svg.secondaryDark || '#4338ca'} textAnchor="start">
-                {lang === 'en' ? '+3 Up' : '+3 Atas'}
-              </text>
-
-              {/* Label Objek & Imej */}
-              <text x="25" y="41" fontSize="4.5" fontWeight="bold" fill={layoutTheme.svg.primaryDark || '#1e40af'} textAnchor="middle">
-                {lang === 'en' ? 'Object' : 'Objek'}
-              </text>
-              <text x="65" y="11" fontSize="4.5" fontWeight="bold" fill={layoutTheme.svg.dangerDark || '#b91c1c'} textAnchor="middle">
-                {lang === 'en' ? 'Image' : 'Imej'}
-              </text>
-
-              {/* Siluet Imej Sasaran */}
-              <g transform="translate(40, -30)" opacity="0.35">
-                <path d="M 15 65 L 15 55 L 20 55 L 25 45 L 35 45 L 40 55 L 45 55 L 45 65 Z" fill={layoutTheme.svg.danger} stroke={layoutTheme.svg.dangerDark} strokeDasharray="2,2"/>
-                <circle cx="20" cy="65" r="4" fill={layoutTheme.svg.danger} /><circle cx="40" cy="65" r="4" fill={layoutTheme.svg.danger} />
-                <polygon points="25,55 27,48 33,48 35,55" fill={layoutTheme.svg.danger} opacity="0.4" />
-              </g>
-
-              {/* Animasi Objek: Bergerak ke Kanan (dx=+40), kemudian Naik ke Atas (dy=-30) */}
-              <g>
-                <animateTransform
-                  attributeName="transform"
-                  type="translate"
-                  values="0 0; 0 0; 40 0; 40 0; 40 -30; 40 -30; 0 0"
-                  keyTimes="0; 0.12; 0.40; 0.48; 0.76; 0.88; 1"
-                  dur="7.5s"
-                  repeatCount="indefinite"
-                  calcMode="spline"
-                  keySplines="0 0 1 1; 0.4 0 0.2 1; 0 0 1 1; 0.4 0 0.2 1; 0 0 1 1; 0.4 0 0.2 1"
-                />
-                <path d="M 15 65 L 15 55 L 20 55 L 25 45 L 35 45 L 40 55 L 45 55 L 45 65 Z" fill="url(#gradKereta)" stroke={layoutTheme.svg.primaryDark} strokeWidth="1"/>
-                <circle cx="20" cy="65" r="4" fill={layoutTheme.svg.contrast} /><circle cx="40" cy="65" r="4" fill={layoutTheme.svg.contrast} />
-                <polygon points="25,55 27,48 33,48 35,55" fill={layoutTheme.svg.light} />
-              </g>
-            </svg>
-          </div>
-        </div>
-        <TranslasiStepper lang={lang} theme={layoutTheme} />
-      </section>
-
-      {/* 11.3 Pantulan */}
-      <section className="bg-white rounded-2xl shadow-sm border border-slate-200 p-8">
-        <h2 className={`text-2xl font-bold text-slate-900 border-b-2 pb-3 mb-6 flex items-center gap-2 ${layoutTheme.sectionRule}`}>
-          <span className={`px-3 py-1 rounded-lg text-lg ${layoutTheme.sectionBadge}`}>11.3</span> 
-          {lang === 'en' ? 'Reflection' : 'Pantulan'}
-        </h2>
-        
-        <div className="flex flex-col md:flex-row-reverse gap-8 items-center mb-6">
-          <div className="flex-1 space-y-4">
-            <p className="text-slate-700 leading-relaxed">
-              {lang === 'en' ? (
-                <><strong>Reflection</strong> is a transformation that occurs when an object is flipped across a straight line known as the <strong>Axis of Reflection</strong> (Mirror).</>
-              ) : (
-                <><strong>Pantulan</strong> ialah penjelmaan yang berlaku apabila suatu objek diterbalikkan pada suatu garisan lurus yang dikenali sebagai <strong>Paksi Pantulan</strong> (Cermin).</>
-              )}
-            </p>
-            <ul className="list-disc pl-5 text-sm text-slate-700 space-y-2">
-              <li>{lang === 'en' ? 'The object and image are on opposite sides of the reflection axis.' : 'Objek dan imej berada bertentangan dengan paksi pantulan.'}</li>
-              <li>{lang === 'en' ? 'The perpendicular distance from the object to the axis = perpendicular distance from the image to the axis.' : 'Jarak serenjang objek ke paksi = jarak serenjang imej ke paksi.'}</li>
-              <li>{lang === 'en' ? 'Same shape/size, but orientation is inverted (laterally inverted).' : 'Bentuk/saiz sama, tetapi orientasinya terbalik (songsang sisi).'}</li>
-            </ul>
-          </div>
-          
-          <div className={`w-64 h-64 shrink-0 rounded-xl border-2 flex flex-col items-center justify-center relative overflow-hidden shadow-inner ${layoutTheme.animationCard}`}>
-            <div className={`absolute top-2 left-2 flex items-center gap-1 text-xs font-bold bg-white/70 px-2 py-1 rounded-md ${layoutTheme.animationLabel}`}><Activity size={12}/> {lang === 'en' ? 'Concept Animation' : 'Animasi Konsep'}</div>
-            <svg width="200" height="200" viewBox="0 0 100 100">
-              <rect width="100" height="100" fill="url(#grid)" />
-              <line x1="50" y1="0" x2="50" y2="100" stroke={layoutTheme.svg.accent} strokeWidth="2.5" strokeDasharray="4,4" />
-              <defs>
-                <linearGradient id="gradF" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stopColor={layoutTheme.svg.secondary} /><stop offset="100%" stopColor={layoutTheme.svg.primary} /></linearGradient>
-                <marker id="arrowP" markerWidth="4" markerHeight="4" refX="2" refY="2" orient="auto"><polygon points="0,0 4,2 0,4" fill={layoutTheme.svg.mirror} /></marker>
-              </defs>
-              <line x1="40" y1="25" x2="60" y2="25" stroke={layoutTheme.svg.mirror} strokeWidth="1.5" strokeDasharray="3,3" markerEnd="url(#arrowP)" />
-              <line x1="30" y1="65" x2="70" y2="65" stroke={layoutTheme.svg.mirror} strokeWidth="1.5" strokeDasharray="3,3" markerEnd="url(#arrowP)" />
-              <g transform="translate(100, 0) scale(-1, 1)" opacity="0.3">
-                <path d="M 20 20 L 40 20 L 40 30 L 30 30 L 30 40 L 38 40 L 38 50 L 30 50 L 30 80 L 20 80 Z" fill={layoutTheme.svg.danger} stroke={layoutTheme.svg.dangerDark} strokeDasharray="2,2"/>
-              </g>
-              <g transform="translate(50, 0)">
-                <animateTransform attributeName="transform" type="scale" values="1 1; 1 1; -1 1; -1 1; 1 1" keyTimes="0; 0.2; 0.5; 0.7; 1" dur="8s" repeatCount="indefinite" additive="sum" calcMode="spline" keySplines="0 0 1 1; 0.5 0 0.7 1; 0 0 1 1; 0.5 0 0.7 1"/>
-                <g transform="translate(-50, 0)">
-                  <path d="M 20 20 L 40 20 L 40 30 L 30 30 L 30 40 L 38 40 L 38 50 L 30 50 L 30 80 L 20 80 Z" fill="url(#gradF)" stroke={layoutTheme.svg.primaryDark} strokeWidth="1"/>
-                </g>
-              </g>
-            </svg>
-          </div>
-        </div>
-        <PantulanStepper lang={lang} theme={layoutTheme} />
-      </section>
-
-      {/* 11.4 Putaran */}
-      <section className="bg-white rounded-2xl shadow-sm border border-slate-200 p-8">
-        <h2 className="text-2xl font-bold text-slate-900 border-b-2 border-purple-100 pb-3 mb-6 flex items-center gap-2">
-          <span className="bg-purple-100 text-purple-700 px-3 py-1 rounded-lg text-lg">11.4</span> 
-          {lang === 'en' ? 'Rotation' : 'Putaran'}
-        </h2>
-        
-        <div className="flex flex-col md:flex-row gap-8 items-center mb-6">
-          <div className="flex-1 space-y-4">
-            <p className="text-slate-700 leading-relaxed">
-              {lang === 'en' ? (
-                <><strong>Rotation</strong> is a transformation where all points are turned around a fixed point, through a certain angle and in a certain direction. The three important elements are: <strong>Center of Rotation</strong>, <strong>Angle of Rotation</strong>, and <strong>Direction of Rotation</strong> (clockwise/anticlockwise).</>
-              ) : (
-                <><strong>Putaran</strong> ialah transformasi di mana semua titik diputar pada satu titik tetap, sejauh sudut tertentu dan mengikut arah tertentu. Tiga elemen penting ialah: <strong>Pusat Putaran</strong>, <strong>Sudut Putaran</strong>, dan <strong>Arah Putaran</strong> (ikut/lawan jam).</>
-              )}
-            </p>
-          </div>
-          
-          <div className="w-64 h-64 shrink-0 bg-gradient-to-br from-purple-50 to-fuchsia-100 rounded-xl border-2 border-purple-200 flex flex-col items-center justify-center relative overflow-hidden shadow-inner">
-            <div className="absolute top-2 left-2 flex items-center gap-1 text-xs font-bold text-purple-600 bg-white/70 px-2 py-1 rounded-md"><Activity size={12}/> {lang === 'en' ? 'Concept Animation' : 'Animasi Konsep'}</div>
-            <svg width="200" height="200" viewBox="0 0 100 100">
-              <rect width="100" height="100" fill="url(#grid)" />
-              <circle cx="50" cy="50" r="3" fill="#000" />
-              <defs>
-                <linearGradient id="gradPanah" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stopColor="#c084fc" /><stop offset="100%" stopColor="#9333ea" /></linearGradient>
-                <marker id="arrowR" markerWidth="4" markerHeight="4" refX="2" refY="2" orient="auto"><polygon points="0,0 4,2 0,4" fill="#8b5cf6" /></marker>
-              </defs>
-              <path d="M 50,15 A 35 35 0 0 1 85,50" fill="none" stroke="#8b5cf6" strokeWidth="2" strokeDasharray="4,4" markerEnd="url(#arrowR)"/>
-              <g transform="rotate(90 50 50)" opacity="0.3">
-                <path d="M 45 40 L 45 15 L 35 15 L 50 0 L 65 15 L 55 15 L 55 40 Z" fill="#ef4444" stroke="#dc2626" strokeDasharray="2,2"/>
-              </g>
-              <g>
-                <animateTransform attributeName="transform" type="rotate" values="0 50 50; 0 50 50; 90 50 50; 90 50 50; 0 50 50" keyTimes="0; 0.2; 0.5; 0.7; 1" dur="8s" repeatCount="indefinite" calcMode="spline" keySplines="0 0 1 1; 0.5 0 0.7 1; 0 0 1 1; 0.5 0 0.7 1"/>
-                <path d="M 45 40 L 45 15 L 35 15 L 50 0 L 65 15 L 55 15 L 55 40 Z" fill="url(#gradPanah)" stroke="#4c1d95" strokeWidth="1"/>
-              </g>
-            </svg>
-          </div>
-        </div>
-        <PutaranStepper lang={lang} />
-      </section>
-
-      {/* 11.5 Isometri & 11.6 Simetri Putaran */}
-      <div className="grid md:grid-cols-2 gap-8">
-        <section className="bg-slate-800 text-white rounded-2xl shadow-lg p-6 md:p-8 relative overflow-hidden flex flex-col justify-between">
-          <div className="absolute top-0 right-0 p-8 opacity-10">
-            <Maximize size={120} />
-          </div>
-          <div>
-            <h2 className="text-xl font-bold border-b-2 border-slate-600 pb-3 mb-4 flex items-center gap-2 relative z-10">
-              <span className="bg-slate-700 text-white px-2 py-1 rounded text-sm">11.5</span> {lang === 'en' ? 'Isometry' : 'Isometri'}
-            </h2>
-            <div className="relative z-10 space-y-4">
-              <p className="text-slate-300 text-sm">
-                {lang === 'en' ? (
-                  <><strong>Isometry</strong> is a transformation that preserves the distance between any two points on the original object (Shape and size do not change).</>
-                ) : (
-                  <><strong>Isometri</strong> ialah transformasi yang mengekalkan jarak antara sebarang dua titik pada objek asal (Bentuk dan saiz tidak berubah).</>
-                )}
-              </p>
-              <ul className="space-y-2 text-slate-300 text-sm">
-                <li className="flex items-center gap-2"><CheckCircle size={14} className="text-green-400"/> {lang === 'en' ? 'Translation = Isometry' : 'Translasi = Isometri'}</li>
-                <li className="flex items-center gap-2"><CheckCircle size={14} className="text-green-400"/> {lang === 'en' ? 'Reflection = Isometry' : 'Pantulan = Isometri'}</li>
-                <li className="flex items-center gap-2"><CheckCircle size={14} className="text-green-400"/> {lang === 'en' ? 'Rotation = Isometry' : 'Putaran = Isometri'}</li>
-              </ul>
-            </div>
-          </div>
-        </section>
-
-        <section className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 md:p-8 flex flex-col justify-between">
-          <div>
-            <h2 className="text-xl font-bold text-slate-900 border-b-2 border-rose-100 pb-3 mb-4 flex items-center gap-2">
-              <span className="bg-rose-100 text-rose-700 px-2 py-1 rounded text-sm">11.6</span> {lang === 'en' ? 'Rotational Symmetry' : 'Simetri Putaran'}
-            </h2>
-            <p className="text-slate-700 text-sm mb-4">
-              {lang === 'en' ? 'A shape that looks the same before one complete rotation (360°) has rotational symmetry.' : 'Bentuk yang kelihatan sama sebelum satu putaran lengkap (360°) mempunyai simetri putaran.'}
-            </p>
-          </div>
-          
-          <div className="w-full h-48 bg-gradient-to-br from-rose-50 to-pink-100 rounded-xl border-2 border-rose-200 flex flex-col items-center justify-center p-2 relative overflow-hidden">
-            <svg width="100" height="100" viewBox="0 0 100 100" className="mb-2">
-              <defs>
-                <linearGradient id="gk1" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stopColor="#f472b6"/><stop offset="100%" stopColor="#db2777"/></linearGradient>
-                <linearGradient id="gk2" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stopColor="#60a5fa"/><stop offset="100%" stopColor="#2563eb"/></linearGradient>
-                <linearGradient id="gk3" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stopColor="#34d399"/><stop offset="100%" stopColor="#059669"/></linearGradient>
-                <linearGradient id="gk4" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stopColor="#fbbf24"/><stop offset="100%" stopColor="#d97706"/></linearGradient>
-              </defs>
-              <g>
-                <animateTransform attributeName="transform" type="rotate" values="0 50 50; 0 50 50; 90 50 50; 90 50 50; 180 50 50; 180 50 50; 270 50 50; 270 50 50; 360 50 50; 360 50 50" keyTimes="0; 0.1; 0.25; 0.35; 0.5; 0.6; 0.75; 0.85; 1" dur="8s" repeatCount="indefinite" />
-                <path d="M 50 50 Q 80 20 50 5 Q 30 20 50 50 Z" fill="url(#gk1)" />
-                <path d="M 50 50 Q 80 80 95 50 Q 80 30 50 50 Z" fill="url(#gk2)" />
-                <path d="M 50 50 Q 20 80 50 95 Q 70 80 50 50 Z" fill="url(#gk3)" />
-                <path d="M 50 50 Q 20 20 5 50 Q 20 70 50 50 Z" fill="url(#gk4)" />
-              </g>
-              <circle cx="50" cy="50" r="4" fill="#1e293b" /><circle cx="50" cy="50" r="2" fill="#ffffff" />
-            </svg>
-            <p className="text-center font-bold text-slate-700 text-xs bg-white/80 px-2 py-1 rounded-full">
-              {lang === 'en' ? 'Order 4 Symmetry' : 'Simetri Peringkat 4'}
-            </p>
-          </div>
-        </section>
-      </div>
-    </div>
-  );
-};
-
+const SectionNota = ({ lang, onNavigateTab }) => (
+  <IsometriNotaStudio lang={lang} onNavigateTab={onNavigateTab} />
+);
 
 // =====================================================================
 // 2. KOMPONEN MAKMAL CARTES (SEKSYEN 2)
@@ -724,6 +63,10 @@ const SectionMakmal = ({ lang }) => {
   const [vertices, setVertices] = useState([
     { x: 2, y: 3 }, { x: 6, y: 3 }, { x: 4, y: 7 }
   ]);
+  const [shapeDetails, setShapeDetails] = useState([]);
+  const [shapeName, setShapeName] = useState('');
+  const [isSmoothShape, setIsSmoothShape] = useState(false);
+  const [showVertexLabels, setShowVertexLabels] = useState(true);
   const [transType, setTransType] = useState('translasi'); 
   const [transParams, setTransParams] = useState({ dx: 4, dy: -5 });
   const [reflParams, setReflParams] = useState({ type: 'x-axis', val: 0 }); 
@@ -810,51 +153,35 @@ const SectionMakmal = ({ lang }) => {
   const zoomOut = () => setZoom(z => Math.max(2, z / 1.2));
   const resetView = () => { setPan({x: 0, y: 0}); setZoom(25); };
 
-  const sortPointsClockwise = (points) => {
-    if (!points || points.length < 3) return points;
-    const cx = points.reduce((sum, p) => sum + p.x, 0) / points.length;
-    const cy = points.reduce((sum, p) => sum + p.y, 0) / points.length;
-    return [...points].sort((a, b) => {
-      const angleA = Math.atan2(a.y - cy, a.x - cx);
-      const angleB = Math.atan2(b.y - cy, b.x - cx);
-      return angleA - angleB;
-    });
+  const getVertexLabel = (idx) => {
+    const letter = String.fromCharCode(65 + (idx % 26));
+    const cycle = Math.floor(idx / 26);
+    return cycle === 0 ? letter : `${letter}${cycle}`;
   };
 
-  const getLocalShapeFromPrompt = (text) => {
-    const prompt = text.toLowerCase();
-    const templates = [
-      { keys: ["bintang", "star"], points: [{ x: 0, y: 8 }, { x: 2, y: 2 }, { x: 8, y: 2 }, { x: 3, y: -1 }, { x: 5, y: -7 }, { x: 0, y: -3 }, { x: -5, y: -7 }, { x: -3, y: -1 }, { x: -8, y: 2 }, { x: -2, y: 2 }] },
-      { keys: ["rumah", "house"], points: [{ x: -6, y: -5 }, { x: 6, y: -5 }, { x: 6, y: 2 }, { x: 0, y: 8 }, { x: -6, y: 2 }] },
-      { keys: ["anak panah", "arrow"], points: [{ x: -8, y: -2 }, { x: 2, y: -2 }, { x: 2, y: -5 }, { x: 8, y: 0 }, { x: 2, y: 5 }, { x: 2, y: 2 }, { x: -8, y: 2 }] },
-      { keys: ["segi tiga", "triangle"], points: [{ x: 0, y: 7 }, { x: 7, y: -5 }, { x: -7, y: -5 }] },
-      { keys: ["segi empat", "square", "kotak"], points: [{ x: -5, y: 5 }, { x: 5, y: 5 }, { x: 5, y: -5 }, { x: -5, y: -5 }] },
-      { keys: ["segi panjang", "rectangle"], points: [{ x: -8, y: 4 }, { x: 8, y: 4 }, { x: 8, y: -4 }, { x: -8, y: -4 }] },
-      { keys: ["pentagon", "segi lima"], points: [{ x: 0, y: 8 }, { x: 8, y: 2 }, { x: 5, y: -7 }, { x: -5, y: -7 }, { x: -8, y: 2 }] },
-      { keys: ["hexagon", "heksagon", "segi enam"], points: [{ x: -4, y: 7 }, { x: 4, y: 7 }, { x: 8, y: 0 }, { x: 4, y: -7 }, { x: -4, y: -7 }, { x: -8, y: 0 }] },
-      { keys: ["layang", "kite"], points: [{ x: 0, y: 8 }, { x: 5, y: 0 }, { x: 0, y: -8 }, { x: -3, y: 0 }] },
-      { keys: ["trapezium", "trapezoid"], points: [{ x: -4, y: 5 }, { x: 4, y: 5 }, { x: 8, y: -5 }, { x: -8, y: -5 }] },
-      { keys: ["diamond", "berlian", "rombus"], points: [{ x: 0, y: 8 }, { x: 7, y: 0 }, { x: 0, y: -8 }, { x: -7, y: 0 }] },
-      { keys: ["perahu", "bot", "boat"], points: [{ x: -7, y: 2 }, { x: 7, y: 2 }, { x: 4, y: -4 }, { x: -4, y: -4 }] },
-      { keys: ["bulan", "crescent"], points: [{ x: 0, y: 8 }, { x: 6, y: 4 }, { x: 6, y: -4 }, { x: 0, y: -8 }, { x: 3, y: -4 }, { x: 3, y: 4 }] },
-      { keys: ["hati", "heart"], points: [{ x: 0, y: 7 }, { x: 4, y: 9 }, { x: 8, y: 5 }, { x: 0, y: -8 }, { x: -8, y: 5 }, { x: -4, y: 9 }] },
-      { keys: ["kereta", "car"], points: [{ x: -7, y: -3 }, { x: -7, y: 0 }, { x: -5, y: 1 }, { x: -3, y: 4 }, { x: 3, y: 4 }, { x: 5, y: 1 }, { x: 7, y: 0 }, { x: 7, y: -3 }] },
-      { keys: ["kapal terbang", "terbang", "plane", "airplane"], points: [{ x: 0, y: 7 }, { x: 1, y: 2 }, { x: 7, y: -1 }, { x: 1, y: -2 }, { x: 3, y: -6 }, { x: 1, y: -7 }, { x: 0, y: -6 }, { x: -1, y: -7 }, { x: -3, y: -6 }, { x: -1, y: -2 }, { x: -7, y: -1 }, { x: -1, y: 2 }] },
-      { keys: ["roket", "rocket"], points: [{ x: 0, y: 8 }, { x: 2, y: 4 }, { x: 2, y: -3 }, { x: 5, y: -6 }, { x: 2, y: -5 }, { x: 0, y: -7 }, { x: -2, y: -5 }, { x: -5, y: -6 }, { x: -2, y: -3 }, { x: -2, y: 4 }] },
-      { keys: ["pokok", "tree"], points: [{ x: 0, y: 8 }, { x: 4, y: 3 }, { x: 2, y: 3 }, { x: 5, y: -1 }, { x: 2, y: -1 }, { x: 2, y: -6 }, { x: -2, y: -6 }, { x: -2, y: -1 }, { x: -5, y: -1 }, { x: -2, y: 3 }, { x: -4, y: 3 }] },
-      { keys: ["ikan", "fish"], points: [{ x: -6, y: 0 }, { x: -2, y: 4 }, { x: 4, y: 3 }, { x: 7, y: 5 }, { x: 5, y: 0 }, { x: 7, y: -5 }, { x: 4, y: -3 }, { x: -2, y: -4 }] }
-    ];
+  const formatCoord = (val) => {
+    const rounded = Math.round(Number(val) * 10) / 10;
+    if (Object.is(rounded, -0)) return '0';
+    return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  };
 
-    const match = templates.find(shape => shape.keys.some(key => prompt.includes(key)));
-    if (match) return match.points;
+  const applyStudioShape = (shape, message) => {
+    setVertices(shape.vertices);
+    setShapeDetails(shape.details || []);
+    setShapeName(shape.name || '');
+    setIsSmoothShape(Boolean(shape.smooth));
+    setProgress(1);
+    resetView();
+    if (message) setSystemMessage(message);
+  };
 
-    const sides = Math.min(8, Math.max(3, (prompt.length % 6) + 3));
-    const radius = prompt.includes("besar") || prompt.includes("large") ? 8 : 6;
-    const points = Array.from({ length: sides }, (_, index) => {
-      const angle = Math.PI / 2 + (index * 2 * Math.PI) / sides;
-      return { x: Math.round(Math.cos(angle) * radius), y: Math.round(Math.sin(angle) * radius) };
+  const handleQuickChipClick = (chip) => {
+    const curated = getCuratedShapeById(chip.id, lang);
+    if (!curated) return;
+    applyStudioShape(curated, {
+      type: 'success',
+      text: lang === 'en' ? `Loaded studio shape: ${curated.name}` : `Bentuk studio dimuatkan: ${curated.name}`,
     });
-    return sortPointsClockwise(points);
   };
 
   const generateLocalShapeFromText = async (text) => {
@@ -864,115 +191,32 @@ const SectionMakmal = ({ lang }) => {
     setSystemMessage(null);
 
     try {
-      const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-      if (!apiKey || apiKey === "your_gemini_api_key_here") {
-        throw new Error("API Key belum dikonfigurasi dalam .env");
-      }
-
-      const prompt = `You are an assistant for a Cartesian plane shape generator for kids. 
-The user wants to generate a recognizable 2D shape based on this text: "${cleanedPrompt}".
-Output a JSON array of coordinate points {x, y}. 
-Rules:
-- Coordinates must be integers between -8 and 8 so the shape fits nicely on a 10x10 Cartesian grid.
-- Provide between 4 and 16 points tracing the perimeter contour of the shape sequentially in order (clockwise or counter-clockwise) so connecting the dots forms a closed polygon without self-intersecting lines.
-- Do not scramble or cross lines.
-- Output ONLY a valid JSON array of objects with keys "x" and "y". No markdown formatting, no explanations.
-Example: [{"x":-3,"y":-3}, {"x":3,"y":-3}, {"x":0,"y":4}]`;
-
-      const modelsToTry = [
-        "gemini-3.6-flash",
-        "gemini-3.5-flash",
-        "gemini-flash-latest",
-        "gemini-2.5-flash-lite",
-        "gemini-2.5-pro"
-      ];
-      let responseText = "";
-      let usedModel = "";
-
-      for (const model of modelsToTry) {
-        try {
-          const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
-            method: "POST",
-            headers: { 
-              "Content-Type": "application/json",
-              "x-goog-api-key": apiKey
-            },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }]
-            })
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (data.candidates && data.candidates.length > 0) {
-              responseText = data.candidates[0].content.parts[0].text.trim();
-              usedModel = model;
-              break;
-            }
-          } else {
-            const errBody = await res.text().catch(() => "");
-            console.warn(`Model ${model} failed with HTTP ${res.status}:`, errBody);
-          }
-        } catch (err) {
-          console.warn(`Model ${model} failed, trying next...`, err);
-        }
-      }
-
-      if (!responseText) {
-        throw new Error("Semua model Gemini API tidak memberi respon.");
-      }
-
-      let points;
-      try {
-        const match = responseText.match(/\[[\s\S]*\]/);
-        const jsonStr = match ? match[0] : responseText;
-        points = JSON.parse(jsonStr);
-      } catch (parseError) {
-        console.error("Raw AI Response:", responseText);
-        throw new Error("Format JSON dari AI tidak sah.");
-      }
-
-      if (!Array.isArray(points)) throw new Error("Format titik tidak sah.");
-
-      const roundedPoints = points
-        .filter(p => typeof p.x === 'number' && typeof p.y === 'number' && !isNaN(p.x) && !isNaN(p.y))
-        .map(p => ({ x: Math.max(-10, Math.min(10, Math.round(p.x))), y: Math.max(-10, Math.min(10, Math.round(p.y))) }))
-        .filter((p, i, arr) => i === 0 || p.x !== arr[i - 1].x || p.y !== arr[i - 1].y);
-
-      if (roundedPoints.length < 3) throw new Error("Titik koordinat tidak mencukupi.");
-      
-      // Preserve AI sequential contour so non-convex shapes like wings, cars, and stars are drawn accurately
-      setVertices(roundedPoints);
-      setSystemMessage({
-        type: "success",
-        text: lang === "en" ? `AI (${usedModel}) successfully generated: ${cleanedPrompt}` : `AI (${usedModel}) berjaya menjana: ${cleanedPrompt}`
+      const { shape, usedModel } = await generateShapeWithGeminiAI(cleanedPrompt, lang);
+      applyStudioShape(shape, {
+        type: 'success',
+        text:
+          lang === 'en'
+            ? `AI (${usedModel}) crafted: ${shape.name}`
+            : `AI (${usedModel}) berjaya menjana: ${shape.name}`,
       });
     } catch (e) {
-      console.warn("AI Generation failed, falling back to local shapes.", e);
-      await new Promise(resolve => setTimeout(resolve, 200));
-      const points = getLocalShapeFromPrompt(cleanedPrompt);
-      setVertices(points);
-      setSystemMessage({
-        type: "error",
-        text: lang === "en" ? `AI unavailable (${e.message || 'Error'}). Used local shape: ${cleanedPrompt}` : `AI tidak dapat dihubungi (${e.message || 'Ralat'}). Bentuk sandaran tempatan: ${cleanedPrompt}`
+      console.warn('AI Generation failed, falling back to curated studio library.', e);
+      await new Promise((resolve) => setTimeout(resolve, 160));
+      const fallback = getLocalFallbackShape(cleanedPrompt, lang);
+      applyStudioShape(fallback, {
+        type: 'error',
+        text:
+          lang === 'en'
+            ? `AI unavailable (${e.message || 'Error'}). Loaded studio shape: ${fallback.name}`
+            : `AI tidak dapat dihubungi (${e.message || 'Ralat'}). Guna bentuk studio tempatan: ${fallback.name}`,
       });
     } finally {
-      setProgress(1);
-      setPromptText("");
-      resetView();
+      setPromptText('');
       setIsGenerating(false);
     }
   };
 
   const handleGenerateAI = () => generateLocalShapeFromText(promptText);
-
-  const quickShapePrompts = [
-    { ms: "bintang", en: "star", labelMs: "Bintang", labelEn: "Star" },
-    { ms: "rumah", en: "house", labelMs: "Rumah", labelEn: "House" },
-    { ms: "anak panah", en: "arrow", labelMs: "Anak Panah", labelEn: "Arrow" },
-    { ms: "hexagon", en: "hexagon", labelMs: "Hexagon", labelEn: "Hexagon" },
-    { ms: "layang-layang", en: "kite", labelMs: "Layang", labelEn: "Kite" },
-    { ms: "trapezium", en: "trapezoid", labelMs: "Trapezium", labelEn: "Trapezoid" }
-  ];
 
   useEffect(() => {
     if (systemMessage) {
@@ -1079,17 +323,171 @@ Example: [{"x":-3,"y":-3}, {"x":3,"y":-3}, {"x":0,"y":4}]`;
     return () => { if (animationFrameId) window.cancelAnimationFrame(animationFrameId); };
   }, [isAnimating, transType, transParams.dx, transParams.dy]);
 
-  const clearVertices = () => { setVertices([]); setProgress(1); };
+  const transformPoint = (pt, prog = 1) => {
+    if (transType === 'translasi') return calculateTranslation(pt, transParams, prog);
+    if (transType === 'pantulan') return calculateReflection(pt, reflParams, prog);
+    if (transType === 'putaran') return calculateRotation(pt, rotParams, prog);
+    return pt;
+  };
+
+  const clearVertices = () => {
+    setVertices([]);
+    setShapeDetails([]);
+    setShapeName('');
+    setIsSmoothShape(false);
+    setProgress(1);
+  };
   const setPresetShape = (shape) => {
     if (shape === 'segitiga') setVertices([{ x: 2, y: 2 }, { x: 7, y: 2 }, { x: 2, y: 6 }]);
     if (shape === 'segiempat') setVertices([{ x: 2, y: 2 }, { x: 6, y: 2 }, { x: 6, y: 5 }, { x: 2, y: 5 }]);
-    setProgress(1); resetView();
+    setShapeDetails([]);
+    setShapeName('');
+    setIsSmoothShape(false);
+    setProgress(1);
+    resetView();
   };
 
-  const makePolygonPath = (points) => {
-    if (!points || points.length === 0) return "";
-    const svgPts = points.map(p => `${mathToSvgX(p.x)},${mathToSvgY(p.y)}`);
-    return `M ${svgPts.join(' L ')} Z`;
+  const makePolygonPath = (points, smooth = false) => {
+    if (!points || points.length === 0) return '';
+    const svgPts = points.map((p) => ({ x: mathToSvgX(p.x), y: mathToSvgY(p.y) }));
+    if (smooth && svgPts.length >= 3) {
+      return buildSmoothClosedSvgPath(svgPts);
+    }
+    return `M ${svgPts.map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' L ')} Z`;
+  };
+
+  const renderShapeDetails = (detailsList, isImage = false, prog = 1) => {
+    if (!detailsList || detailsList.length === 0) return null;
+    const isAnim = isImage && prog < 1;
+    const strokeMain = isAnim ? '#d97706' : isImage ? '#dc2626' : '#1d4ed8';
+    const dash = isImage && prog === 1 ? '4,3' : undefined;
+
+    return detailsList.map((d, idx) => {
+      const key = `${isImage ? 'img' : 'obj'}-det-${idx}`;
+      if (d.type === 'circle') {
+        const center = isImage ? transformPoint({ x: d.cx, y: d.cy }, prog) : { x: d.cx, y: d.cy };
+        const cx = mathToSvgX(center.x);
+        const cy = mathToSvgY(center.y);
+        const rPx = Math.max(2, d.r * zoom);
+
+        if (d.style === 'wheel') {
+          return (
+            <g key={key}>
+              <circle
+                cx={cx}
+                cy={cy}
+                r={rPx}
+                fill={isAnim ? 'rgba(217, 119, 6, 0.32)' : isImage ? 'rgba(185, 28, 28, 0.34)' : 'rgba(30, 58, 138, 0.78)'}
+                stroke={strokeMain}
+                strokeWidth="2.2"
+                strokeDasharray={dash}
+              />
+              <circle
+                cx={cx}
+                cy={cy}
+                r={rPx * 0.56}
+                fill={isAnim ? '#fef3c7' : isImage ? '#fee2e2' : '#eff6ff'}
+                stroke={strokeMain}
+                strokeWidth="1.5"
+              />
+              <circle cx={cx} cy={cy} r={Math.max(2, rPx * 0.18)} fill={strokeMain} />
+            </g>
+          );
+        }
+        if (d.style === 'eye') {
+          return (
+            <g key={key}>
+              <circle
+                cx={cx}
+                cy={cy}
+                r={rPx}
+                fill={isAnim ? '#b45309' : isImage ? '#dc2626' : '#1e3a8a'}
+                stroke="#ffffff"
+                strokeWidth="1.4"
+              />
+              <circle
+                cx={cx - rPx * 0.28}
+                cy={cy - rPx * 0.28}
+                r={Math.max(1.2, rPx * 0.28)}
+                fill="#ffffff"
+                opacity={isImage ? 0.85 : 0.95}
+              />
+            </g>
+          );
+        }
+        const fillCol =
+          d.style === 'window'
+            ? isAnim
+              ? 'rgba(254, 243, 199, 0.85)'
+              : isImage
+                ? 'rgba(254, 226, 226, 0.88)'
+                : 'rgba(224, 242, 254, 0.92)'
+            : isAnim
+              ? 'rgba(245, 158, 11, 0.45)'
+              : isImage
+                ? 'rgba(244, 63, 94, 0.35)'
+                : 'rgba(99, 102, 241, 0.38)';
+        return (
+          <circle
+            key={key}
+            cx={cx}
+            cy={cy}
+            r={rPx}
+            fill={fillCol}
+            stroke={strokeMain}
+            strokeWidth="1.8"
+            strokeDasharray={dash}
+          />
+        );
+      }
+
+      if (d.type === 'polygon' && Array.isArray(d.points) && d.points.length >= 3) {
+        const pts = isImage ? d.points.map((p) => transformPoint(p, prog)) : d.points;
+        const pathD = `M ${pts.map((p) => `${mathToSvgX(p.x).toFixed(2)},${mathToSvgY(p.y).toFixed(2)}`).join(' L ')} Z`;
+        const fillCol =
+          d.style === 'window' || d.style === 'cutout'
+            ? isAnim
+              ? 'rgba(255, 251, 235, 0.82)'
+              : isImage
+                ? 'rgba(255, 241, 242, 0.84)'
+                : 'rgba(239, 246, 255, 0.88)'
+            : isAnim
+              ? 'rgba(245, 158, 11, 0.38)'
+              : isImage
+                ? 'rgba(244, 63, 94, 0.34)'
+                : 'rgba(79, 70, 229, 0.32)';
+        return (
+          <path
+            key={key}
+            d={pathD}
+            fill={fillCol}
+            stroke={strokeMain}
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+            strokeDasharray={dash}
+          />
+        );
+      }
+
+      if (d.type === 'polyline' && Array.isArray(d.points) && d.points.length >= 2) {
+        const pts = isImage ? d.points.map((p) => transformPoint(p, prog)) : d.points;
+        const pathD = `M ${pts.map((p) => `${mathToSvgX(p.x).toFixed(2)},${mathToSvgY(p.y).toFixed(2)}`).join(' L ')}`;
+        return (
+          <path
+            key={key}
+            d={pathD}
+            fill="none"
+            stroke={strokeMain}
+            strokeWidth={d.style === 'accent' ? '2.4' : '1.8'}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeDasharray={dash}
+            opacity={isImage ? 0.82 : 0.9}
+          />
+        );
+      }
+      return null;
+    });
   };
 
   const renderDynamicGrid = () => {
@@ -1463,16 +861,17 @@ Example: [{"x":-3,"y":-3}, {"x":3,"y":-3}, {"x":0,"y":4}]`;
         </div>
       );
       vertices.forEach((pt, i) => {
-        let finalPt = finalPoints[i]; let label = String.fromCharCode(65 + i % 26); 
+        const finalPt = finalPoints[i];
+        const label = getVertexLabel(i);
         explanation.push(
           <div key={i} className="flex items-center gap-2 md:gap-3 font-mono text-sm mb-2 bg-slate-50 p-2 rounded border border-slate-100 flex-wrap">
-            <span className="text-blue-600 font-bold">{label}({pt.x}, {pt.y})</span>
+            <span className="text-blue-600 font-bold">{label}({formatCoord(pt.x)}, {formatCoord(pt.y)})</span>
             <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
             <span className="text-slate-500 text-xs font-sans">
-              ({pt.x} {transParams.dx >= 0 ? `+ ${transParams.dx}` : `- ${Math.abs(transParams.dx)}`}, {pt.y} {transParams.dy >= 0 ? `+ ${transParams.dy}` : `- ${Math.abs(transParams.dy)}`})
+              ({formatCoord(pt.x)} {transParams.dx >= 0 ? `+ ${transParams.dx}` : `- ${Math.abs(transParams.dx)}`}, {formatCoord(pt.y)} {transParams.dy >= 0 ? `+ ${transParams.dy}` : `- ${Math.abs(transParams.dy)}`})
             </span>
             <ArrowRight className="w-3 h-3 text-slate-300 shrink-0" />
-            <span className="text-red-500 font-bold">{label}'({finalPt.x.toFixed(1)}, {finalPt.y.toFixed(1)})</span>
+            <span className="text-red-500 font-bold">{label}'({formatCoord(finalPt.x)}, {formatCoord(finalPt.y)})</span>
           </div>
         );
       });
@@ -1486,12 +885,13 @@ Example: [{"x":-3,"y":-3}, {"x":3,"y":-3}, {"x":0,"y":4}]`;
       }
       explanation.push(<p key="desc" className="text-lg font-bold mb-4 text-slate-800">{lang === 'en' ? 'Reflection on' : 'Pantulan pada'} <span className="text-green-600 bg-green-50 px-2 py-1 rounded">{pDesc}</span></p>);
       vertices.forEach((pt, i) => {
-        let finalPt = finalPoints[i]; let label = String.fromCharCode(65 + i % 26);
+        const finalPt = finalPoints[i];
+        const label = getVertexLabel(i);
         explanation.push(
           <div key={i} className="flex items-center gap-3 font-mono text-sm mb-2 bg-slate-50 p-2 rounded border border-slate-100">
-            <span className="text-blue-600 font-bold">{label}({pt.x}, {pt.y})</span>
+            <span className="text-blue-600 font-bold">{label}({formatCoord(pt.x)}, {formatCoord(pt.y)})</span>
             <ArrowRight className="w-4 h-4 text-slate-400" />
-            <span className="text-red-500 font-bold">{label}'({finalPt.x.toFixed(1)}, {finalPt.y.toFixed(1)})</span>
+            <span className="text-red-500 font-bold">{label}'({formatCoord(finalPt.x)}, {formatCoord(finalPt.y)})</span>
           </div>
         );
       });
@@ -1502,12 +902,13 @@ Example: [{"x":-3,"y":-3}, {"x":3,"y":-3}, {"x":0,"y":4}]`;
         : (rotParams.dir === 'cw' ? "Ikut Jam" : "Lawan Jam");
       explanation.push(<p key="desc" className="text-lg font-bold mb-4 text-slate-800">{lang === 'en' ? 'Rotation' : 'Putaran'} <span className="text-orange-600 bg-orange-50 px-2 py-1 rounded">{rotParams.angle}&deg; {dirDesc}</span> {lang === 'en' ? 'at center' : 'di pusat'} <span className="text-orange-600 bg-orange-50 px-2 py-1 rounded">({rotParams.cx}, {rotParams.cy})</span></p>);
       vertices.forEach((pt, i) => {
-        let finalPt = finalPoints[i]; let label = String.fromCharCode(65 + i % 26);
+        const finalPt = finalPoints[i];
+        const label = getVertexLabel(i);
         explanation.push(
           <div key={i} className="flex items-center gap-3 font-mono text-sm mb-2 bg-slate-50 p-2 rounded border border-slate-100">
-            <span className="text-blue-600 font-bold">{label}({pt.x}, {pt.y})</span>
+            <span className="text-blue-600 font-bold">{label}({formatCoord(pt.x)}, {formatCoord(pt.y)})</span>
             <ArrowRight className="w-4 h-4 text-slate-400" />
-            <span className="text-red-500 font-bold">{label}'({finalPt.x.toFixed(1)}, {finalPt.y.toFixed(1)})</span>
+            <span className="text-red-500 font-bold">{label}'({formatCoord(finalPt.x)}, {formatCoord(finalPt.y)})</span>
           </div>
         );
       });
@@ -1552,20 +953,17 @@ Example: [{"x":-3,"y":-3}, {"x":3,"y":-3}, {"x":0,"y":4}]`;
               </span>
             </div>
             <div className="flex gap-2 relative z-10">
-              <input type="text" value={promptText} onChange={(e) => setPromptText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleGenerateAI()} placeholder={lang === 'en' ? 'Try: star, house, arrow' : 'Cuba: bintang, rumah, anak panah'} className="flex-1 p-2.5 bg-white border border-purple-200 rounded-lg text-sm focus:ring-2 focus:ring-purple-400 focus:border-purple-400 outline-none shadow-sm" />
+              <input type="text" value={promptText} onChange={(e) => setPromptText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleGenerateAI()} placeholder={lang === 'en' ? 'Try: car, cat, rocket, butterfly...' : 'Cuba: kereta, kucing, roket, rama-rama...'} className="flex-1 p-2.5 bg-white border border-purple-200 rounded-lg text-sm focus:ring-2 focus:ring-purple-400 focus:border-purple-400 outline-none shadow-sm" />
               <button onClick={handleGenerateAI} disabled={isGenerating || !promptText.trim()} className={`px-4 py-2.5 rounded-lg text-sm font-bold text-white shadow-sm flex items-center justify-center ${isGenerating || !promptText.trim() ? 'bg-purple-300 cursor-not-allowed' : 'bg-purple-600 hover:bg-purple-700 active:scale-95'}`}>
                 {isGenerating ? <Loader2 className="w-5 h-5 animate-spin" /> : (lang === 'en' ? 'Create' : 'Jana')}
               </button>
             </div>
             <div className="shape-chip-row mt-3">
-              {quickShapePrompts.map((shape) => {
-                const prompt = lang === 'en' ? shape.en : shape.ms;
-                return (
-                  <button key={shape.ms} type="button" onClick={() => generateLocalShapeFromText(prompt)} className="shape-chip">
-                    {lang === 'en' ? shape.labelEn : shape.labelMs}
-                  </button>
-                );
-              })}
+              {QUICK_SHAPE_CHIPS.map((chip) => (
+                <button key={chip.id} type="button" onClick={() => handleQuickChipClick(chip)} className="shape-chip">
+                  {lang === 'en' ? chip.labelEn : chip.labelMs}
+                </button>
+              ))}
             </div>
           </div>
 
@@ -1722,6 +1120,40 @@ Example: [{"x":-3,"y":-3}, {"x":3,"y":-3}, {"x":0,"y":4}]`;
             <p>🖱️ <b>{lang === 'en' ? 'Scroll' : 'Tatal'}</b> {lang === 'en' ? 'to zoom' : 'untuk zum'}</p>
           </div>
 
+          <div className="absolute top-8 right-8 z-10 flex flex-wrap items-center justify-end gap-1.5 max-w-[55%]">
+            {shapeName && (
+              <span className="px-2.5 py-1 rounded-lg bg-purple-600/95 text-white text-xs font-bold shadow-sm backdrop-blur">
+                ✨ {shapeName}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsSmoothShape((v) => !v)}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold border shadow-sm backdrop-blur transition ${
+                isSmoothShape
+                  ? 'bg-indigo-600 text-white border-indigo-600'
+                  : 'bg-white/90 text-slate-600 border-slate-200 hover:bg-indigo-50 hover:text-indigo-700'
+              }`}
+              title={lang === 'en' ? 'Toggle smooth curves vs straight polygon edges' : 'Tukar garisan lengkung licin atau poligon lurus'}
+            >
+              {isSmoothShape
+                ? (lang === 'en' ? 'Smooth Curve' : 'Lengkung Licin')
+                : (lang === 'en' ? 'Polygon' : 'Poligon')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowVertexLabels((v) => !v)}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold border shadow-sm backdrop-blur transition ${
+                showVertexLabels
+                  ? 'bg-sky-600 text-white border-sky-600'
+                  : 'bg-white/90 text-slate-600 border-slate-200 hover:bg-sky-50 hover:text-sky-700'
+              }`}
+              title={lang === 'en' ? 'Show or hide vertex labels (A, B, C...)' : 'Papar atau sembunyi label bucu (A, B, C...)'}
+            >
+              A, B, C
+            </button>
+          </div>
+
           <div className="absolute bottom-8 right-8 z-10 flex flex-col gap-2 bg-white/90 backdrop-blur p-2 rounded-xl border border-slate-200 shadow-sm">
             <button onClick={zoomIn} title={lang === 'en' ? 'Zoom In' : 'Zum Masuk'} className="w-10 h-10 rounded-lg bg-slate-50 hover:bg-indigo-50 text-slate-700 hover:text-indigo-600 flex justify-center items-center transition"><ZoomIn className="w-5 h-5"/></button>
             <button onClick={zoomOut} title={lang === 'en' ? 'Zoom Out' : 'Zum Keluar'} className="w-10 h-10 rounded-lg bg-slate-50 hover:bg-indigo-50 text-slate-700 hover:text-indigo-600 flex justify-center items-center transition"><ZoomOut className="w-5 h-5"/></button>
@@ -1730,9 +1162,11 @@ Example: [{"x":-3,"y":-3}, {"x":3,"y":-3}, {"x":0,"y":4}]`;
           </div>
 
           {isGenerating && (
-            <div className="absolute inset-0 z-20 bg-white/70 flex flex-col justify-center items-center backdrop-blur-sm rounded-2xl pointer-events-none">
-              <div className="w-16 h-16 border-4 border-indigo-100 border-t-indigo-600 rounded-full animate-spin shadow-lg"></div>
-              <p className="mt-4 font-bold text-indigo-800 bg-white px-4 py-1 rounded-full shadow-sm">{lang === 'en' ? 'AI is calculating points...' : 'AI sedang mengira titik...'}</p>
+            <div className="absolute inset-0 z-20 bg-white/75 flex flex-col justify-center items-center backdrop-blur-sm rounded-2xl pointer-events-none">
+              <div className="w-16 h-16 border-4 border-indigo-100 border-t-purple-600 rounded-full animate-spin shadow-lg"></div>
+              <p className="mt-4 font-bold text-purple-900 bg-white px-4 py-1.5 rounded-full shadow-sm border border-purple-100">
+                {lang === 'en' ? 'AI is sculpting your shape...' : 'AI sedang melakar bentuk anda...'}
+              </p>
             </div>
           )}
 
@@ -1780,6 +1214,19 @@ Example: [{"x":-3,"y":-3}, {"x":3,"y":-3}, {"x":0,"y":4}]`;
               onPointerLeave={handlePointerUp}
             >
               <defs>
+                <linearGradient id="makmalObjGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.34" />
+                  <stop offset="55%" stopColor="#3b82f6" stopOpacity="0.30" />
+                  <stop offset="100%" stopColor="#6366f1" stopOpacity="0.36" />
+                </linearGradient>
+                <linearGradient id="makmalImgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#fb7185" stopOpacity="0.28" />
+                  <stop offset="100%" stopColor="#ef4444" stopOpacity="0.26" />
+                </linearGradient>
+                <linearGradient id="makmalAnimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#fbbf24" stopOpacity="0.40" />
+                  <stop offset="100%" stopColor="#f59e0b" stopOpacity="0.34" />
+                </linearGradient>
                 <marker id="makmalArrowH" markerWidth="6" markerHeight="6" refX="4.5" refY="3" orient="auto">
                   <polygon points="0,1 5,3 0,5" fill="#7c3aed" />
                 </marker>
@@ -1790,29 +1237,98 @@ Example: [{"x":-3,"y":-3}, {"x":3,"y":-3}, {"x":0,"y":4}]`;
               {renderDynamicGrid()}
               {renderVisualAids()}
 
-              {vertices.length > 0 && progress > 0 && (
-                <g>
-                  <path d={makePolygonPath(currentPoints)} fill={progress === 1 ? "rgba(239, 68, 68, 0.25)" : "rgba(245, 158, 11, 0.4)"} stroke={progress === 1 ? "#ef4444" : "#f59e0b"} strokeWidth="2.5" strokeLinejoin="round" strokeDasharray={progress === 1 ? "6,4" : ""} />
-                  {currentPoints.map((pt, i) => (
-                    <g key={`img-pt-${i}`}>
-                      <circle cx={mathToSvgX(pt.x)} cy={mathToSvgY(pt.y)} r="5" fill="#ef4444" stroke="#fff" strokeWidth="1.5" />
-                      <text x={mathToSvgX(pt.x) + 8} y={mathToSvgY(pt.y) - 8} fontSize="14" fontWeight="bold" fill="#ef4444" className="drop-shadow-sm">{String.fromCharCode(65 + i % 26)}'</text>
-                    </g>
-                  ))}
-                </g>
-              )}
+              {vertices.length > 0 && progress > 0 && (() => {
+                const imgSvgPts = currentPoints.map((p) => ({ x: mathToSvgX(p.x), y: mathToSvgY(p.y) }));
+                const dense = currentPoints.length > 10;
+                const dotR = dense ? 3.8 : 4.8;
+                const fontSz = dense ? 11.5 : 13.5;
+                return (
+                  <g>
+                    <path
+                      d={makePolygonPath(currentPoints, isSmoothShape)}
+                      fill={progress === 1 ? 'url(#makmalImgGrad)' : 'url(#makmalAnimGrad)'}
+                      stroke={progress === 1 ? '#ef4444' : '#f59e0b'}
+                      strokeWidth="2.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeDasharray={progress === 1 ? '6,4' : ''}
+                    />
+                    {renderShapeDetails(shapeDetails, true, progress)}
+                    {currentPoints.map((pt, i) => {
+                      const sx = imgSvgPts[i].x;
+                      const sy = imgSvgPts[i].y;
+                      const off = getOutwardLabelOffset(imgSvgPts, i, dense ? 13 : 15);
+                      return (
+                        <g key={`img-pt-${i}`}>
+                          <circle cx={sx} cy={sy} r={dotR} fill={progress === 1 ? '#ef4444' : '#f59e0b'} stroke="#fff" strokeWidth="1.5" />
+                          {showVertexLabels && (
+                            <text
+                              x={sx + off.dx}
+                              y={sy + off.dy}
+                              fontSize={fontSz}
+                              fontWeight="bold"
+                              textAnchor="middle"
+                              dominantBaseline="central"
+                              fill="#dc2626"
+                              stroke="#ffffff"
+                              strokeWidth="3.2"
+                              paintOrder="stroke fill"
+                            >
+                              {getVertexLabel(i)}'
+                            </text>
+                          )}
+                        </g>
+                      );
+                    })}
+                  </g>
+                );
+              })()}
 
-              {vertices.length > 0 && (
-                <g>
-                  <path d={makePolygonPath(vertices)} fill="rgba(59, 130, 246, 0.3)" stroke="#3b82f6" strokeWidth="2.5" strokeLinejoin="round" />
-                  {vertices.map((pt, i) => (
-                    <g key={`obj-pt-${i}`}>
-                      <circle cx={mathToSvgX(pt.x)} cy={mathToSvgY(pt.y)} r="5" fill="#3b82f6" stroke="#fff" strokeWidth="1.5"/>
-                      <text x={mathToSvgX(pt.x) + 8} y={mathToSvgY(pt.y) - 8} fontSize="14" fontWeight="bold" fill="#1d4ed8" className="drop-shadow-sm">{String.fromCharCode(65 + i % 26)}</text>
-                    </g>
-                  ))}
-                </g>
-              )}
+              {vertices.length > 0 && (() => {
+                const objSvgPts = vertices.map((p) => ({ x: mathToSvgX(p.x), y: mathToSvgY(p.y) }));
+                const dense = vertices.length > 10;
+                const dotR = dense ? 3.8 : 4.8;
+                const fontSz = dense ? 11.5 : 13.5;
+                return (
+                  <g>
+                    <path
+                      d={makePolygonPath(vertices, isSmoothShape)}
+                      fill="url(#makmalObjGrad)"
+                      stroke="#2563eb"
+                      strokeWidth="2.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    {renderShapeDetails(shapeDetails, false, 1)}
+                    {vertices.map((pt, i) => {
+                      const sx = objSvgPts[i].x;
+                      const sy = objSvgPts[i].y;
+                      const off = getOutwardLabelOffset(objSvgPts, i, dense ? 13 : 15);
+                      return (
+                        <g key={`obj-pt-${i}`}>
+                          <circle cx={sx} cy={sy} r={dotR} fill="#2563eb" stroke="#fff" strokeWidth="1.5" />
+                          {showVertexLabels && (
+                            <text
+                              x={sx + off.dx}
+                              y={sy + off.dy}
+                              fontSize={fontSz}
+                              fontWeight="bold"
+                              textAnchor="middle"
+                              dominantBaseline="central"
+                              fill="#1d4ed8"
+                              stroke="#ffffff"
+                              strokeWidth="3.2"
+                              paintOrder="stroke fill"
+                            >
+                              {getVertexLabel(i)}
+                            </text>
+                          )}
+                        </g>
+                      );
+                    })}
+                  </g>
+                );
+              })()}
             </svg>
           </div>
         </div>
@@ -1831,515 +1347,11 @@ Example: [{"x":-3,"y":-3}, {"x":3,"y":-3}, {"x":0,"y":4}]`;
 };
 
 // =====================================================================
-// 3. KOMPONEN KUIZ (SEKSYEN 3)
+// 3. KOMPONEN KUIZ INTERAKTIF (10 CABARAN ISOMETRI HARMONI)
 // =====================================================================
-
-const getRandomInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
-
-// Fungsi menjana DATA soalan mentah (String diproses semasa render)
-const generateQuestionsData = (num = 10) => {
-  const qTypes = ['translasi', 'pantulan', 'putaran'];
-  const shapeTemplates = [
-    [{x:0,y:0}, {x:2,y:-1}, {x:1,y:2}], 
-    [{x:0,y:0}, {x:3,y:0}, {x:0,y:3}], 
-    [{x:0,y:0}, {x:2,y:0}, {x:2,y:2}, {x:0,y:2}], 
-    [{x:0,y:0}, {x:3,y:0}, {x:2,y:2}, {x:1,y:2}], 
-    [{x:0,y:0}, {x:1,y:2}, {x:0,y:4}, {x:-1,y:2}], 
-    [{x:0,y:0}, {x:2,y:0}, {x:2,y:1}, {x:1,y:1}, {x:1,y:3}, {x:0,y:3}],
-    [{x:0,y:0}, {x:1,y:0}, {x:1,y:3}, {x:2,y:3}, {x:2,y:4}, {x:-1,y:4}, {x:-1,y:3}, {x:0,y:3}],
-    [{x:-1,y:0}, {x:1,y:0}, {x:1,y:2}, {x:2,y:0}, {x:3,y:2}, {x:3,y:4}, {x:1,y:4}, {x:1,y:3}, {x:-1,y:3}, {x:-1,y:4}, {x:-3,y:4}, {x:-3,y:2}, {x:-2,y:0}],
-    [{x:0,y:2}, {x:1,y:4}, {x:-1,y:4}],
-    [{x:0,y:-2}, {x:1,y:-4}, {x:-1,y:-4}],
-    [{x:0,y:0}, {x:2,y:1}, {x:1,y:3}, {x:-1,y:3}, {x:-2,y:1}],
-    [{x:0,y:0}, {x:2,y:0}, {x:3,y:2}, {x:2,y:4}, {x:0,y:4}, {x:-1,y:2}],
-    [{x:-2,y:0}, {x:2,y:0}, {x:3,y:1}, {x:1,y:3}, {x:-1,y:3}, {x:-3,y:1}],
-    [{x:0,y:3}, {x:1,y:1}, {x:3,y:1}, {x:1,y:-1}, {x:2,y:-3}, {x:0,y:-1}, {x:-2,y:-3}, {x:-1,y:-1}, {x:-3,y:1}, {x:-1,y:1}],
-    [{x:-2,y:0}, {x:2,y:0}, {x:2,y:3}, {x:0,y:5}, {x:-2,y:3}],
-    [{x:0,y:0}, {x:1,y:1}, {x:2,y:0}, {x:2,y:2}, {x:0,y:2}],
-    [{x:0,y:0}, {x:4,y:0}, {x:4,y:1}, {x:1,y:1}, {x:1,y:4}, {x:0,y:4}],
-    [{x:-1,y:0}, {x:1,y:0}, {x:1,y:1}, {x:2,y:1}, {x:2,y:3}, {x:1,y:3}, {x:1,y:4}, {x:-1,y:4}, {x:-1,y:3}, {x:-2,y:3}, {x:-2,y:1}, {x:-1,y:1}],
-    [{x:0,y:0}, {x:2,y:0}, {x:1,y:-3}],
-    [{x:0,y:0}, {x:2,y:2}, {x:0,y:4}, {x:-2,y:2}],
-    [{x:0,y:0}, {x:3,y:1}, {x:4,y:3}, {x:1,y:4}],
-    [{x:0,y:0}, {x:4,y:0}, {x:5,y:2}, {x:1,y:2}],
-    [{x:-1,y:0}, {x:3,y:0}, {x:3,y:1}, {x:2,y:1}, {x:2,y:4}, {x:0,y:4}, {x:0,y:1}, {x:-1,y:1}],
-    [{x:0,y:0}, {x:2,y:0}, {x:2,y:4}, {x:0,y:4}, {x:0,y:2}, {x:-2,y:2}, {x:-2,y:0}],
-    [{x:0,y:0}, {x:1,y:-2}, {x:3,y:-2}, {x:4,y:0}, {x:2,y:2}]
-  ];
-
-  const questions = [];
-  for (let i = 0; i < num; i++) {
-    const type = i < 3 ? qTypes[i] : qTypes[getRandomInt(0, 2)];
-    let x = getRandomInt(-5, 5);
-    let y = getRandomInt(-5, 5);
-    if (x === 0 && y === 0) { x = 2; y = 3; }
-
-    const selectedTemplate = shapeTemplates[getRandomInt(0, shapeTemplates.length - 1)];
-    const vertices = selectedTemplate.map(v => ({ x: v.x + x, y: v.y + y }));
-    const targetVertex = vertices[0];
-    const targetX = targetVertex.x;
-    const targetY = targetVertex.y;
-
-    let q = { id: i, type, x: targetX, y: targetY };
-    let correctStr = "";
-    let distractors = [];
-    let ptLabel = type === 'translasi' ? 'P' : type === 'pantulan' ? 'K' : 'R';
-    q.ptLabel = ptLabel;
-    let imageVertices = [];
-
-    if (type === 'translasi') {
-      const dx = getRandomInt(-5, 5);
-      const dy = getRandomInt(-5, 5);
-      correctStr = `(${targetX + dx}, ${targetY + dy})`;
-      q.dx = dx; q.dy = dy; q.newX = targetX + dx; q.newY = targetY + dy;
-      imageVertices = vertices.map(v => ({x: v.x + dx, y: v.y + dy}));
-      q.visualData = { type: 'translasi', pt: {x: targetX, y: targetY}, correct: {x: targetX + dx, y: targetY + dy}, detail: `(${dx}, ${dy})`, vertices, imageVertices, ptLabel };
-      distractors = [`(${targetX - dx}, ${targetY - dy})`, `(${targetX + dy}, ${targetY + dx})`, `(${targetX - dy}, ${targetY - dx})`];
-    } 
-    else if (type === 'pantulan') {
-      const axes = ['Paksi-x', 'Paksi-y', 'Garis y=x', 'Garis y=-x'];
-      const axis = axes[getRandomInt(0, axes.length - 1)];
-      let newX, newY;
-      if (axis === 'Paksi-x') { newX = targetX; newY = -targetY; distractors = [`(${-targetX}, ${targetY})`, `(${targetY}, ${targetX})`, `(${-targetY}, ${-targetX})`]; }
-      else if (axis === 'Paksi-y') { newX = -targetX; newY = targetY; distractors = [`(${targetX}, ${-targetY})`, `(${targetY}, ${targetX})`, `(${-targetY}, ${-targetX})`]; }
-      else if (axis === 'Garis y=x') { newX = targetY; newY = targetX; distractors = [`(${targetX}, ${-targetY})`, `(${-targetX}, ${targetY})`, `(${-targetY}, ${-targetX})`]; }
-      else { newX = -targetY; newY = -targetX; distractors = [`(${targetX}, ${-targetY})`, `(${-targetX}, ${targetY})`, `(${targetY}, ${targetX})`]; }
-      correctStr = `(${newX}, ${newY})`;
-      
-      q.axis = axis; q.newX = newX; q.newY = newY;
-      
-      imageVertices = vertices.map(v => {
-        let nx = v.x, ny = v.y;
-        if (axis === 'Paksi-x') ny = -ny;
-        else if (axis === 'Paksi-y') nx = -nx;
-        else if (axis === 'Garis y=x') { nx = v.y; ny = v.x; }
-        else if (axis === 'Garis y=-x') { nx = -v.y; ny = -v.x; }
-        return {x: nx, y: ny};
-      });
-      q.visualData = { type: 'pantulan', pt: {x: targetX, y: targetY}, correct: {x: newX, y: newY}, detail: axis, vertices, imageVertices, ptLabel };
-    } 
-    else { 
-      const angles = [
-        { labelCode: '90cw', label: '90° ikut arah jam', calc: (v, cx, cy) => ({nx: (v.y - cy) + cx, ny: -(v.x - cx) + cy}) },
-        { labelCode: '90ccw', label: '90° lawan arah jam', calc: (v, cx, cy) => ({nx: -(v.y - cy) + cx, ny: (v.x - cx) + cy}) },
-        { labelCode: '180', label: '180°', calc: (v, cx, cy) => ({nx: -(v.x - cx) + cx, ny: -(v.y - cy) + cy}) }
-      ];
-      const angleObj = angles[getRandomInt(0, angles.length - 1)];
-      const cx = getRandomInt(-3, 3);
-      const cy = getRandomInt(-3, 3);
-      
-      let {nx, ny} = angleObj.calc({x: targetX, y: targetY}, cx, cy);
-      correctStr = `(${nx}, ${ny})`;
-      distractors = [`(${-targetX + cx}, ${targetY + cy})`, `(${targetX - cy}, ${-targetY + cx})`, `(${nx + 1}, ${ny + 1})`, `(${nx - 2}, ${ny + 2})`];
-      
-      q.angleCode = angleObj.labelCode; q.newX = nx; q.newY = ny; q.cx = cx; q.cy = cy;
-      
-      imageVertices = vertices.map(v => {
-        let {nx: vnx, ny: vny} = angleObj.calc({x: v.x, y: v.y}, cx, cy);
-        return {x: vnx, y: vny};
-      });
-      q.visualData = { type: 'putaran', pt: {x: targetX, y: targetY}, correct: {x: nx, y: ny}, detail: angleObj.label, vertices, imageVertices, ptLabel, cx, cy };
-    }
-
-    let uniqueD = [...new Set(distractors)].filter(d => d !== correctStr);
-    while (uniqueD.length < 3) {
-      let rStr = `(${getRandomInt(-10, 10)}, ${getRandomInt(-10, 10)})`;
-      if (rStr !== correctStr && !uniqueD.includes(rStr)) uniqueD.push(rStr);
-    }
-    
-    let allOpts = [correctStr, uniqueD[0], uniqueD[1], uniqueD[2]];
-    for (let j = allOpts.length - 1; j > 0; j--) {
-      const k = Math.floor(Math.random() * (j + 1));
-      [allOpts[j], allOpts[k]] = [allOpts[k], allOpts[j]];
-    }
-    
-    q.pilihan = allOpts;
-    q.jawapanBetul = allOpts.indexOf(correctStr);
-    q.kategori_ms = type === 'translasi' ? 'Translasi' : type === 'pantulan' ? 'Pantulan' : 'Putaran';
-    q.kategori_en = type === 'translasi' ? 'Translation' : type === 'pantulan' ? 'Reflection' : 'Rotation';
-    q.iconString = type === 'translasi' ? 'move' : type === 'pantulan' ? 'flip' : 'rotate';
-    q.warna = type === 'translasi' ? 'bg-blue-500' : type === 'pantulan' ? 'bg-purple-500' : 'bg-amber-500';
-    questions.push(q);
-  }
-  return questions;
-};
-
-const CartesianGrid = ({ visualData, isAnswered, lang }) => {
-  if (!visualData) return null;
-  const { type, pt, correct, detail, vertices, imageVertices, ptLabel } = visualData;
-  const visualPoints = [...(vertices || []), ...(imageVertices || []), pt, correct].filter(Boolean);
-  const maxCoordinate = Math.max(
-    6,
-    ...visualPoints.flatMap((point) => [Math.abs(point.x), Math.abs(point.y)]),
-  );
-  const GRID_LIMIT = Math.min(14, Math.max(8, Math.ceil(maxCoordinate + 2)));
-  const scale = 119 / GRID_LIMIT; 
-  const toSvgX = (val) => val * scale;
-  const toSvgY = (val) => -val * scale; 
-
-  const gridLines = [];
-  const axisNumbers = [];
-  const gridMin = -GRID_LIMIT * scale;
-  const gridMax = GRID_LIMIT * scale;
-  const numberTextProps = {
-    fontSize: 8,
-    fill: '#0f172a',
-    stroke: 'white',
-    strokeWidth: 1,
-    paintOrder: 'stroke',
-    className: 'font-sans font-bold',
-  };
-
-  const pointTextProps = {
-    fontSize: 9.5,
-    stroke: 'white',
-    strokeWidth: 1.2,
-    paintOrder: 'stroke',
-    className: 'font-sans font-black',
-  };
-
-  for (let i = -GRID_LIMIT; i <= GRID_LIMIT; i++) {
-    const pos = i * scale;
-    const isAxis = i === 0;
-    gridLines.push(<line key={`v${i}`} x1={pos} y1={gridMin} x2={pos} y2={gridMax} stroke={isAxis ? "#0f172a" : "#e2e8f0"} strokeWidth={isAxis ? 1.6 : 0.5} />);
-    gridLines.push(<line key={`h${i}`} x1={gridMin} y1={pos} x2={gridMax} y2={pos} stroke={isAxis ? "#0f172a" : "#e2e8f0"} strokeWidth={isAxis ? 1.6 : 0.5} />);
-
-    // ticks and labels for every integer coordinate (except origin 0 to avoid overlapping)
-    if (i !== 0) {
-      axisNumbers.push(<line key={`xtick${i}`} x1={pos} y1="-3" x2={pos} y2="3" stroke="#64748b" strokeWidth="0.9" />);
-      axisNumbers.push(<line key={`ytick${i}`} x1="-3" y1={-pos} x2="3" y2={-pos} stroke="#64748b" strokeWidth="0.9" />);
-      
-      // Draw number labels only for even numbers to prevent crowding
-      if (i % 2 === 0) {
-        axisNumbers.push(<text key={`xlabel${i}`} x={pos} y="12" textAnchor="middle" {...numberTextProps}>{i}</text>);
-        axisNumbers.push(<text key={`ylabel${i}`} x="-12" y={-pos + 3} textAnchor="end" {...numberTextProps}>{i}</text>);
-      }
-    }
-  }
-
-  const makePolygonPath = (points) => {
-    if (!points || points.length === 0) return "";
-    const svgPts = points.map(p => `${toSvgX(p.x)},${toSvgY(p.y)}`);
-    return `M ${svgPts.join(' L ')} Z`;
-  };
-
-  return (
-    <div className="w-full h-full min-h-[500px] lg:min-h-[700px] flex items-center justify-center bg-white rounded-xl border-2 border-slate-200 overflow-hidden relative">
-      <svg viewBox="-132 -132 264 264" className="w-full h-auto aspect-square max-w-[560px] lg:max-w-[680px]">
-        {gridLines}
-        {axisNumbers}
-        <text x="6" y="12" textAnchor="start" {...numberTextProps}>0</text>
-        <text x="123" y="12" fontSize="8" fill="#334155" className="font-sans font-bold">x</text>
-        <text x="6" y="-122" fontSize="8" fill="#334155" className="font-sans font-bold">y</text>
- 
-        {type === 'pantulan' && (
-          <line 
-            x1={detail === 'Paksi-y' ? 0 : detail === 'Garis y=x' ? gridMin : detail === 'Garis y=-x' ? gridMin : gridMin}
-            y1={detail === 'Paksi-x' ? 0 : detail === 'Garis y=x' ? gridMax : detail === 'Garis y=-x' ? gridMin : gridMin}
-            x2={detail === 'Paksi-y' ? 0 : detail === 'Garis y=x' ? gridMax : detail === 'Garis y=-x' ? gridMax : gridMax}
-            y2={detail === 'Paksi-x' ? 0 : detail === 'Garis y=x' ? gridMin : detail === 'Garis y=-x' ? gridMax : gridMax}
-            stroke="#f43f5e" strokeWidth="1.5" strokeDasharray="4,4" opacity="0.6"
-          />
-        )}
-        {type === 'putaran' && <circle cx="0" cy="0" r="2.5" fill="#f59e0b" opacity="0.8" />}
- 
-        {/* Poligon Objek */}
-        <path d={makePolygonPath(vertices)} fill="rgba(59, 130, 246, 0.3)" stroke="#3b82f6" strokeWidth="1.5" strokeLinejoin="round" />
-        <circle cx={toSvgX(pt.x)} cy={toSvgY(pt.y)} r="4" fill="#1d4ed8" />
-        <text x={toSvgX(pt.x) + 6} y={toSvgY(pt.y) - 6} fill="#1d4ed8" {...pointTextProps}>{ptLabel}({pt.x}, {pt.y})</text>
- 
-        {isAnswered && (
-          <>
-            {/* Poligon Imej */}
-            <path d={makePolygonPath(imageVertices)} fill="rgba(34, 197, 94, 0.3)" stroke="#22c55e" strokeWidth="1.5" strokeLinejoin="round" strokeDasharray="4,4" />
-            <circle cx={toSvgX(correct.x)} cy={toSvgY(correct.y)} r="4" fill="#15803d" className="animate-pulse" />
-            <text x={toSvgX(correct.x) + 6} y={toSvgY(correct.y) - 6} fill="#15803d" {...pointTextProps}>{ptLabel}'({correct.x}, {correct.y})</text>
-          </>
-        )}
-      </svg>
-      <div className="absolute bottom-2 left-2 bg-white/90 p-1.5 rounded shadow-sm text-[10px] flex gap-2 border border-slate-100">
-        <span className="flex items-center gap-1 text-blue-700"><span className="w-2 h-2 rounded-full bg-blue-500"></span> {lang === 'en' ? 'Object' : 'Objek'}</span>
-        {isAnswered && <span className="flex items-center gap-1 text-green-700"><span className="w-2 h-2 rounded-full bg-green-500"></span> {lang === 'en' ? 'Image' : 'Imej'}</span>}
-      </div>
-    </div>
-  );
-};
-
-const SectionKuiz = ({ lang, sessionUser }) => {
-  const [quizData, setQuizData] = useState(() => generateQuestionsData(10));
-  const [currentQuestion, setCurrentQuestion] = useState(0);
-  const [score, setScore] = useState(0);
-  const [showScore, setShowScore] = useState(false);
-  const [selectedAnswer, setSelectedAnswer] = useState(null);
-  const [isAnswered, setIsAnswered] = useState(false);
-  
-  const [leaderboard, setLeaderboard] = useState([]);
-  const [fetchingLeaderboard, setFetchingLeaderboard] = useState(false);
-
-  useEffect(() => {
-    if (showScore) {
-      const fetchLeaderboard = async () => {
-        setFetchingLeaderboard(true);
-        try {
-          const q = query(collection(db, 'scores'), orderBy('date', 'desc'), limit(100));
-          const querySnapshot = await getDocs(q);
-          const allScores = [];
-          querySnapshot.forEach((doc) => {
-            allScores.push({ id: doc.id, ...doc.data() });
-          });
-          const kuizScores = allScores
-            .filter(s => s.type === 'kuiz')
-            .sort((a, b) => b.percentage - a.percentage);
-
-          const uniqueUsers = new Set();
-          const topScores = [];
-          for (const score of kuizScores) {
-            if (!uniqueUsers.has(score.userName)) {
-              uniqueUsers.add(score.userName);
-              topScores.push(score);
-              if (topScores.length === 5) break;
-            }
-          }
-          setLeaderboard(topScores);
-        } catch (error) {
-          console.error("Error fetching leaderboard:", error);
-        }
-        setFetchingLeaderboard(false);
-      };
-      fetchLeaderboard();
-    }
-  }, [showScore]);
-
-  if (quizData.length === 0) return <div className="flex items-center justify-center min-h-[400px] text-slate-500"><Loader2 className="animate-spin mr-2"/> {lang === 'en' ? 'Generating questions...' : 'Menjana soalan...'}</div>;
-
-  const q = quizData[currentQuestion];
-  const IconComponent = q.iconString === 'move' ? Move : q.iconString === 'flip' ? FlipHorizontal : RotateCw;
-
-  const handleAnswerClick = (index) => {
-    if (isAnswered) return;
-    setSelectedAnswer(index);
-    setIsAnswered(true);
-    if (index === q.jawapanBetul) setScore(score + 1);
-  };
-
-  const handleNextQuestion = async () => {
-    const nextQuestion = currentQuestion + 1;
-    if (nextQuestion < quizData.length) {
-      setCurrentQuestion(nextQuestion);
-      setSelectedAnswer(null);
-      setIsAnswered(false);
-    } else {
-      if (sessionUser && sessionUser.role !== 'admin') {
-        await saveQuizScore(sessionUser, score, quizData.length);
-      }
-      setShowScore(true);
-    }
-  };
-
-  const restartQuiz = () => {
-    setQuizData(generateQuestionsData(10));
-    setCurrentQuestion(0);
-    setScore(0);
-    setShowScore(false);
-    setSelectedAnswer(null);
-    setIsAnswered(false);
-    setLeaderboard([]);
-  };
-
-  const getQuestionText = () => {
-    if (q.type === 'translasi') {
-      return (
-        <span className="inline-flex items-center gap-2 flex-wrap align-middle">
-          <span>
-            {lang === 'en'
-              ? `The diagram shows a polygon with vertex ${q.ptLabel}(${q.x}, ${q.y}). If this polygon is translated by vector`
-              : `Graf menunjukkan sebuah poligon dengan bucu ${q.ptLabel}(${q.x}, ${q.y}). Jika poligon ini melalui translasi vektor`}
-          </span>
-          <VectorCol x={q.dx} y={q.dy} color="text-indigo-700" bg="bg-indigo-50" border="border-indigo-200" />
-          <span>
-            {lang === 'en'
-              ? `, what are the coordinates of the image vertex ${q.ptLabel}'?`
-              : `, apakah koordinat bagi imej bucu ${q.ptLabel}'?`}
-          </span>
-        </span>
-      );
-    } else if (q.type === 'pantulan') {
-      const axisEn = q.axis === 'Paksi-x' ? 'X-axis' : q.axis === 'Paksi-y' ? 'Y-axis' : q.axis === 'Garis y=x' ? 'Line y=x' : 'Line y=-x';
-      return lang === 'en'
-        ? `The diagram shows an object with vertex ${q.ptLabel}(${q.x}, ${q.y}). The object is reflected on the ${axisEn}. What are the coordinates of the image vertex ${q.ptLabel}'?`
-        : `Graf menunjukkan sebuah objek dengan bucu ${q.ptLabel}(${q.x}, ${q.y}). Objek ini melalui pantulan pada ${q.axis}. Apakah koordinat bagi imej bucu ${q.ptLabel}'?`;
-    } else {
-      const angleEn = q.angleCode === '90cw' ? '90° clockwise' : q.angleCode === '90ccw' ? '90° anticlockwise' : '180°';
-      return lang === 'en'
-        ? `The diagram shows an object with vertex ${q.ptLabel}(${q.x}, ${q.y}). The object is rotated ${angleEn} at the center (${q.cx}, ${q.cy}). Find the coordinates of the image vertex ${q.ptLabel}'.`
-        : `Graf menunjukkan sebuah objek dengan bucu ${q.ptLabel}(${q.x}, ${q.y}). Objek ini melalui putaran ${q.angleCode === '90cw' ? '90° ikut arah jam' : q.angleCode === '90ccw' ? '90° lawan arah jam' : '180°'} pada pusat (${q.cx}, ${q.cy}). Cari koordinat bagi imej bucu ${q.ptLabel}'.`;
-    }
-  };
-
-  const getExplanationText = () => {
-    if (q.type === 'translasi') {
-      return (
-        <span className="inline-flex items-center gap-2 flex-wrap align-middle">
-          <span>{lang === 'en' ? 'Translation with vector' : 'Translasi dengan vektor'}</span>
-          <VectorCol x={q.dx} y={q.dy} color="text-indigo-700" bg="bg-indigo-50" border="border-indigo-200" />
-          <span>
-            {lang === 'en'
-              ? `: Add top (x) and bottom (y) values. x = ${q.x} + (${q.dx}) = ${q.newX}, y = ${q.y} + (${q.dy}) = ${q.newY}.`
-              : `: Tambahkan nilai atas (x) dan nilai bawah (y). x = ${q.x} + (${q.dx}) = ${q.newX}, y = ${q.y} + (${q.dy}) = ${q.newY}.`}
-          </span>
-        </span>
-      );
-    } else if (q.type === 'pantulan') {
-      const axisEn = q.axis === 'Paksi-x' ? 'X-axis' : q.axis === 'Paksi-y' ? 'Y-axis' : q.axis === 'Garis y=x' ? 'Line y=x' : 'Line y=-x';
-      return lang === 'en'
-        ? `Reflection on ${axisEn} changes coordinates (${q.x}, ${q.y}) to its image at (${q.newX}, ${q.newY}).`
-        : `Pantulan pada ${q.axis} menukarkan koordinat (${q.x}, ${q.y}) kepada imej (${q.newX}, ${q.newY}).`;
-    } else {
-      const angleEn = q.angleCode === '90cw' ? '90° clockwise' : q.angleCode === '90ccw' ? '90° anticlockwise' : '180°';
-      return lang === 'en'
-        ? `Rotation ${angleEn} at center (${q.cx}, ${q.cy}). The point moves from (${q.x}, ${q.y}) to its image at (${q.newX}, ${q.newY}).`
-        : `Putaran ${q.angleCode === '90cw' ? '90° ikut arah jam' : q.angleCode === '90ccw' ? '90° lawan arah jam' : '180°'} pada pusat (${q.cx}, ${q.cy}) mengubah kedudukan dari (${q.x}, ${q.y}) kepada (${q.newX}, ${q.newY}).`;
-    }
-  };
-
-  if (showScore) {
-    const percentage = Math.round((score / quizData.length) * 100);
-    let message = "";
-    if (lang === 'en') {
-      message = percentage === 100 ? "Outstanding! You have mastered the Cartesian Plane!" 
-                : percentage >= 60 ? "Congratulations! Your understanding is very good." 
-                : "Don't give up! Continuous practice will pay off.";
-    } else {
-      message = percentage === 100 ? "Luar Biasa! Anda menguasai Satah Cartes!" 
-                : percentage >= 60 ? "Tahniah! Pemahaman anda sangat baik." 
-                : "Jangan putus asa! Latihan berterusan akan membuahkan hasil.";
-    }
-
-    return (
-      <div className="max-w-2xl mx-auto bg-white rounded-3xl shadow-sm border border-slate-200 p-8 text-center animate-in fade-in zoom-in duration-500">
-        <div className="flex justify-center mb-6">
-          <div className="w-24 h-24 bg-yellow-100 rounded-full flex items-center justify-center">
-            <Trophy className="text-yellow-500 w-12 h-12" />
-          </div>
-        </div>
-        <h2 className="text-3xl font-bold text-slate-800 mb-2">{lang === 'en' ? 'Session Completed!' : 'Sesi Tamat!'}</h2>
-        <p className="text-slate-500 mb-6">{message}</p>
-        
-        <div className="bg-slate-50 rounded-2xl p-6 mb-8 border border-slate-200">
-          <div className="text-5xl font-extrabold text-blue-600 mb-2">
-            {score} <span className="text-2xl text-slate-400">/ {quizData.length}</span>
-          </div>
-          <p className="text-sm font-medium text-slate-500 uppercase tracking-wider">{lang === 'en' ? 'Current Score' : 'Skor Semasa'}</p>
-        </div>
-
-        {/* Leaderboard Section */}
-        <div className="mb-8 bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
-          <div className="bg-slate-800 text-white p-3 font-semibold text-sm tracking-wide uppercase flex items-center justify-center gap-2">
-            <Trophy className="w-4 h-4 text-yellow-400" />
-            {lang === 'en' ? 'Top 5 Leaderboard' : 'Papan Pendahulu Teratas (Top 5)'}
-          </div>
-          <div className="p-0">
-            {fetchingLeaderboard ? (
-              <div className="p-6 flex justify-center text-slate-400"><Loader2 className="w-6 h-6 animate-spin" /></div>
-            ) : leaderboard.length > 0 ? (
-              <ul className="divide-y divide-slate-100">
-                {leaderboard.map((item, index) => (
-                  <li key={item.id} className={`flex items-center justify-between p-4 ${index === 0 ? 'bg-yellow-50/50' : index === 1 ? 'bg-slate-50/50' : index === 2 ? 'bg-orange-50/30' : ''}`}>
-                    <div className="flex items-center gap-4">
-                      <div className={`w-8 h-8 flex items-center justify-center rounded-full font-bold text-sm ${index === 0 ? 'bg-yellow-400 text-white' : index === 1 ? 'bg-slate-300 text-slate-700' : index === 2 ? 'bg-orange-300 text-white' : 'bg-slate-100 text-slate-500'}`}>
-                        {index + 1}
-                      </div>
-                      <div className="font-semibold text-slate-700">{item.userName || 'Unknown'}</div>
-                    </div>
-                    <div className="font-mono font-bold text-blue-600">{item.percentage}%</div>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <div className="p-6 text-sm text-slate-400">{lang === 'en' ? 'No records yet. Be the first!' : 'Belum ada rekod. Jadilah yang pertama!'}</div>
-            )}
-          </div>
-        </div>
-
-        <button onClick={restartQuiz} className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-4 px-8 rounded-xl transition-all duration-200 flex items-center justify-center gap-2 shadow-lg shadow-blue-200">
-          <RefreshCw className="w-5 h-5" /> {lang === 'en' ? 'Play Again (New Questions)' : 'Main Semula (Soalan Baharu)'}
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <div className="max-w-7xl mx-auto bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden flex flex-col">
-      <div className={`${q.warna} p-5 md:px-10 text-white flex justify-between items-center transition-colors duration-500`}>
-        <div className="flex items-center gap-3">
-          <IconComponent className="w-7 h-7 text-white/90" />
-          <h2 className="text-2xl md:text-3xl font-bold uppercase tracking-wide">{lang === 'en' ? q.kategori_en : q.kategori_ms}</h2>
-        </div>
-        <div className="text-sm md:text-base font-medium bg-white/20 px-4 py-1.5 rounded-full backdrop-blur-sm">
-          {lang === 'en' ? 'Question' : 'Soalan'} {currentQuestion + 1} / {quizData.length}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.25fr)_minmax(420px,0.75fr)] p-4 md:p-8 gap-8">
-        <div className="w-full flex flex-col gap-3">
-          <div className="text-base font-semibold text-slate-500 uppercase tracking-wider pl-1">{lang === 'en' ? 'Numbered Coordinate Graph' : 'Graf Koordinat Bernombor'}</div>
-          <CartesianGrid visualData={q.visualData} isAnswered={isAnswered} lang={lang} />
-          {isAnswered && <div className="text-sm text-center text-slate-500 italic mt-1">{lang === 'en' ? 'Image (green color) appears after you answer.' : 'Imej (warna hijau) muncul selepas anda menjawab.'}</div>}
-        </div>
-
-        <div className="w-full flex flex-col">
-          <h2 className="text-2xl md:text-3xl font-semibold text-slate-800 mb-8 leading-relaxed">{getQuestionText()}</h2>
-          <div className="grid grid-cols-1 gap-4 mb-8">
-            {q.pilihan.map((pilihan, index) => {
-              let btnStyle = "bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700";
-              let icon = null;
-              if (isAnswered) {
-                if (index === q.jawapanBetul) {
-                  btnStyle = "bg-green-50 border-green-500 text-green-700 shadow-sm";
-                  icon = <CheckCircle2 className="w-5 h-5 text-green-600" />;
-                } else if (index === selectedAnswer) {
-                  btnStyle = "bg-red-50 border-red-400 text-red-700";
-                  icon = <XCircle className="w-5 h-5 text-red-500" />;
-                } else {
-                  btnStyle = "bg-slate-50 border-slate-200 text-slate-400 opacity-60";
-                }
-              }
-              return (
-                <button
-                  key={index} onClick={() => handleAnswerClick(index)} disabled={isAnswered}
-                  className={`w-full text-left px-6 py-4 rounded-xl border-2 font-mono text-xl font-semibold transition-all duration-200 flex items-center justify-between group ${btnStyle} ${!isAnswered && 'hover:border-blue-400 hover:shadow-md'}`}
-                >
-                  <span>{pilihan}</span>
-                  {icon}
-                </button>
-              );
-            })}
-          </div>
-
-          {isAnswered && (
-            <div className={`p-4 rounded-xl mb-6 flex-grow animate-in slide-in-from-bottom-2 fade-in ${selectedAnswer === q.jawapanBetul ? 'bg-green-100 text-green-900 border border-green-200' : 'bg-red-50 text-red-900 border border-red-100'}`}>
-              <p className="font-bold mb-2 flex items-center gap-2">
-                {selectedAnswer === q.jawapanBetul ? <><CheckCircle2 className="w-5 h-5 text-green-600"/> {lang === 'en' ? 'Exactly Right!' : 'Tepat Sekali!'}</> : <><XCircle className="w-5 h-5 text-red-500"/> {lang === 'en' ? 'Incorrect.' : 'Kurang Tepat.'}</>}
-              </p>
-              <p className="text-sm opacity-90 leading-relaxed font-medium">{getExplanationText()}</p>
-            </div>
-          )}
-
-          <div className="mt-auto flex justify-end">
-            <button
-              onClick={handleNextQuestion} disabled={!isAnswered}
-              className={`flex items-center gap-2 font-bold py-3 px-6 rounded-xl transition-all duration-200 ${isAnswered ? 'bg-slate-800 hover:bg-slate-900 text-white shadow-lg' : 'bg-slate-200 text-slate-400 cursor-not-allowed'}`}
-            >
-              {currentQuestion === quizData.length - 1 ? (lang === 'en' ? 'See Results' : 'Lihat Keputusan') : (lang === 'en' ? 'Next' : 'Seterusnya')} <ArrowRight className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-
+const SectionKuiz = ({ lang, sessionUser }) => (
+  <IsometriQuizStudio lang={lang} sessionUser={sessionUser} />
+);
 
 // =====================================================================
 // 4. GAME RRGs (RUNNING RANGERS GAME: SUPER)
@@ -5714,12 +4726,12 @@ export default function App() {
             <h2 className="text-3xl md:text-4xl font-extrabold mb-4 leading-tight">
               {activeTab === 'nota' && (lang === 'en' ? "Comprehensive Notes & Tutorials" : "Nota Komprehensif & Tutorial")}
               {activeTab === 'makmal' && (lang === 'en' ? "Interactive Cartesian Plane Lab" : "Makmal Satah Cartes Interaktif")}
-              {activeTab === 'kuiz' && (lang === 'en' ? "Mind Test: Visual Quiz" : "Uji Minda: Kuiz Visual")}
+              {activeTab === 'kuiz' && (lang === 'en' ? "Interactive Quiz: 10 Isometry Challenges" : "Uji Minda: 10 Cabaran Kuiz Interaktif")}
             </h2>
             <p className="text-blue-100 text-lg max-w-2xl mx-auto">
               {activeTab === 'nota' && (lang === 'en' ? "Master translation, reflection, rotation, isometry, and rotational symmetry through clear step-by-step visuals." : "Kuasai translasi, pantulan, putaran, isometri dan simetri putaran melalui visual langkah demi langkah.")}
               {activeTab === 'makmal' && (lang === 'en' ? "Draw shapes, adjust transformation values, and watch every coordinate move on the Cartesian plane." : "Lakar bentuk, ubah nilai transformasi, dan lihat setiap koordinat bergerak pada satah Cartes.")}
-              {activeTab === 'kuiz' && (lang === 'en' ? "Practise image coordinates with visual questions that reveal the solution after each answer." : "Latih koordinat imej dengan soalan visual yang menunjukkan penyelesaian selepas setiap jawapan.")}
+              {activeTab === 'kuiz' && (lang === 'en' ? "Drag shapes, spin orbits, rotate songket motifs, scrub boat animations, and align mirrors across 10 hands-on challenges." : "Seret segi tiga, putar satelit & motif songket, mainkan jejak perahu dan laraskan paksi cermin dalam 10 cabaran interaktif.")}
             </p>
             <div className="apple-hero-metrics" aria-label={lang === 'en' ? 'Learning highlights' : 'Sorotan pembelajaran'}>
               <span>{lang === 'en' ? 'Visual steps' : 'Langkah visual'}</span>
@@ -5733,7 +4745,15 @@ export default function App() {
       {/* KANDUNGAN SEKSYEN */}
       <main className={`mx-auto ${activeTab === 'rrgs' ? 'w-full max-w-[1920px] px-2 md:px-4' : 'max-w-7xl px-4 md:px-6'}`}>
         <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
-          {activeTab === 'nota' && <SectionNota lang={lang} />}
+          {activeTab === 'nota' && (
+            <SectionNota
+              lang={lang}
+              onNavigateTab={(tab) => {
+                setActiveTab(tab);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
+          )}
           {activeTab === 'makmal' && <SectionMakmal lang={lang} />}
           {activeTab === 'kuiz' && <SectionKuiz lang={lang} sessionUser={sessionUser} />}
           {activeTab === 'rrgs' && (
